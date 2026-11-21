@@ -16,6 +16,7 @@ import {
   runPendingSetupEffects,
   useScopeContext,
 } from 'retend';
+import { ShadowRoot } from 'retend-web';
 import {
   hotReloadModule,
   queueHotReload,
@@ -205,6 +206,126 @@ describe('retend-web component HMR boundaries', () => {
     expect(document.body.textContent).toBe('b');
     await hotReloadModule({ default: A }, { default: B });
     expect(document.body.textContent).toBe('a');
+  });
+});
+
+describe('retend-web HMR and shadow roots', () => {
+  // https://github.com/resuite/retend/issues/74
+  it('attaches a ShadowRoot rendered through an HMR boundary', () => {
+    const { document, hmr, mount } = setupDom();
+    mount(() => (
+      <div class="host">
+        <span>light</span>
+        {hmr(ShadowRoot, [{ children: <span>shadow</span> }])}
+      </div>
+    ));
+
+    const host = document.querySelector('.host')!;
+    expect(host.shadowRoot?.textContent).toBe('shadow');
+    expect(host.textContent).toBe('light');
+  });
+
+  it('attaches the shadow root of a component that renders one at its root', () => {
+    const { document, hmr, mount } = setupDom();
+    function Panel() {
+      return (
+        <ShadowRoot>
+          <span>panel</span>
+        </ShadowRoot>
+      );
+    }
+
+    mount(() => <div class="host">{hmr(Panel)}</div>);
+
+    const host = document.querySelector('.host')!;
+    expect(host.shadowRoot?.textContent).toBe('panel');
+    expect(host.textContent).toBe('');
+  });
+
+  it('leaves a shadow-root component as it is when it cannot be updated in place', async () => {
+    const { document, hmr, mount } = setupDom();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    function Panel() {
+      return (
+        <ShadowRoot>
+          <span>panel</span>
+        </ShadowRoot>
+      );
+    }
+    function NextPanel() {
+      return (
+        <ShadowRoot>
+          <span>next-panel</span>
+        </ShadowRoot>
+      );
+    }
+
+    mount(() => <div class="host">{hmr(Panel)}</div>);
+    await hotReloadModule({ Panel: NextPanel }, { Panel });
+
+    const host = document.querySelector('.host')!;
+    expect(host.shadowRoot?.textContent).toBe('panel');
+    expect(host.textContent).toBe('');
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('keeps the previous output when an update starts rendering a ShadowRoot', async () => {
+    const { document, hmr, mount } = setupDom();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    function Panel() {
+      return <span>light</span>;
+    }
+    function NextPanel() {
+      return (
+        <ShadowRoot>
+          <span>shadow</span>
+        </ShadowRoot>
+      );
+    }
+
+    mount(() => <div class="host">{hmr(Panel)}</div>);
+    await hotReloadModule({ Panel: NextPanel }, { Panel });
+
+    const host = document.querySelector('.host')!;
+    expect(host.textContent).toBe('light');
+    expect(host.shadowRoot).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('re-renders a shadow-root component when its parent is replaced', async () => {
+    const { document, hmr, mount } = setupDom();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    function Panel() {
+      return (
+        <ShadowRoot>
+          <span>panel</span>
+        </ShadowRoot>
+      );
+    }
+    function NextPanel() {
+      return (
+        <ShadowRoot>
+          <span>next-panel</span>
+        </ShadowRoot>
+      );
+    }
+    function App() {
+      return <div class="host">{hmr(Panel)}</div>;
+    }
+    function NextApp() {
+      return <div class="host next">{hmr(Panel)}</div>;
+    }
+
+    mount(() => hmr(App));
+    await hotReloadModule({ App: NextApp, Panel: NextPanel }, { App, Panel });
+
+    const host = document.querySelector('.host')!;
+    expect(host.classList.contains('next')).toBe(true);
+    expect(host.shadowRoot?.textContent).toBe('next-panel');
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
 

@@ -222,6 +222,11 @@ function isReplaced(component) {
  * @property {(error: unknown) => void} [onError]
  * Called when a replacement render throws, before the error propagates.
  * @property {() => void} [onCommit] Called after a replacement is written.
+ * @property {(nodes: any[]) => boolean} [canWrite]
+ * Whether rendered output can be written into the boundary's range. Output
+ * that only means something to the parent it is appended to (a web
+ * `ShadowRoot`, say) cannot; such a component is returned as it is and is not
+ * updated in place.
  */
 
 /**
@@ -237,7 +242,8 @@ function isReplaced(component) {
  * @param {any[]} props
  * @param {Renderer<any>} renderer
  * @param {HMRBoundaryHooks} [hooks]
- * @returns {any} The renderer group holding the component's output.
+ * @returns {any} The renderer group holding the component's output, or the
+ * output itself when the range cannot hold it (see `canWrite`).
  */
 function renderHMRBoundary(component, props, renderer, hooks = {}) {
   // In Dev mode and using HMR, components have a self-referential
@@ -283,10 +289,21 @@ function renderHMRBoundary(component, props, renderer, hooks = {}) {
   let disposed = false;
   let renderedComponent = latestComponent(cell.peek());
   let generation = createGeneration();
+  let inPlace = true;
   const isCurrent = () => renderedComponent === latestComponent(cell.peek());
+  /** @param {any[]} nodes */
+  const canWrite = (nodes) => hooks.canWrite?.(nodes) ?? true;
+  /** @param {Function} fn */
+  const warnNotUpdated = (fn) => {
+    console.warn(
+      `HMR: ${fn.name || 'A component'} renders output that cannot be ` +
+        'replaced in place, so it was not updated. Reload to see its changes.'
+    );
+  };
 
   const replace = () => {
     const next = latestComponent(cell.peek());
+    if (!inPlace) return warnNotUpdated(next);
     const attempt = createGeneration();
     let nodes;
     try {
@@ -296,6 +313,11 @@ function renderHMRBoundary(component, props, renderer, hooks = {}) {
       attempt.node.destroy();
       hooks.onError?.(error);
       throw error;
+    }
+
+    if (!canWrite(nodes)) {
+      attempt.node.destroy();
+      return warnNotUpdated(next);
     }
 
     withState(attempt, () => commit(nodes));
@@ -328,15 +350,19 @@ function renderHMRBoundary(component, props, renderer, hooks = {}) {
     replace();
   };
 
-  withState(generation, () => commit(render(renderedComponent)));
+  const nodes = withState(generation, () => render(renderedComponent));
+  inPlace = canWrite(nodes);
+  if (inPlace) withState(generation, () => commit(nodes));
   // Registered on the base node, which is torn down with the parent, so the
   // listener outlives this boundary's own generations but not the boundary.
   base.node.addDispose(() => {
     disposed = true;
   });
+  // Still listens when the output was returned as it is: an edit to this
+  // component should say why it did not apply rather than do nothing.
   withState(base, () => cell.listen(refresh));
 
-  return group;
+  return inPlace ? group : nodes;
 }
 
 /**
