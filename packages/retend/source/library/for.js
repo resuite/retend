@@ -168,8 +168,12 @@ export function For(list, fn, options) {
      * @param {V & {[Symbol.iterator]: () => Iterator<V>} | Promise<any>} listValue
      */
     const reactToListChanges = (listValue) => {
-      if (listValue instanceof Promise) listValue.then(processListChanges);
-      else processListChanges(listValue);
+      // A promise can settle after this For is gone; its result is dropped.
+      if (listValue instanceof Promise) {
+        listValue.then((resolved) => {
+          if (alive) processListChanges(resolved);
+        });
+      } else processListChanges(listValue);
     };
 
     /**
@@ -258,6 +262,7 @@ export function For(list, fn, options) {
       for (const node of effectNodesToActivate) node.activate();
     };
 
+    let alive = true;
     if (list instanceof AsyncCell) useAwait()?.waitUntil(list);
     list.listen(reactToListChanges);
 
@@ -267,10 +272,13 @@ export function For(list, fn, options) {
     // component instances are created.
     const base = branchState();
     base.data = { handle };
+    base.node.addDispose(() => {
+      alive = false;
+    });
     const initialList = list.get();
 
     if (initialList instanceof Promise) {
-      initialList.then(reactToListChanges);
+      reactToListChanges(initialList);
       return group;
     }
 

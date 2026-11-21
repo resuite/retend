@@ -648,6 +648,111 @@ describe('Unique', () => {
       body.replaceChildren();
     });
 
+    it('should keep a Unique alive for a location still waiting in Await', async () => {
+      const renderer = getActiveRenderer() as DOMRenderer;
+      const { host: window } = renderer;
+      const uuid = crypto.randomUUID();
+      let resolveReady = () => {};
+      const ready = Cell.derivedAsync(async () => {
+        await new Promise<void>((resolve) => {
+          resolveReady = resolve;
+        });
+        return 'Ready';
+      });
+      const showOutside = Cell.source(true);
+
+      const UniqueContent = createUnique(() => {
+        return <div>Unique Data</div>;
+      });
+
+      const { body } = window.document;
+      body.append(
+        render(
+          <div>
+            {If(
+              showOutside,
+              () => (
+                <div class="outside">
+                  <UniqueContent id={uuid} />
+                </div>
+              ),
+              () => (
+                <Await fallback={<span>Loading</span>}>
+                  <div class="inside">
+                    <UniqueContent id={uuid} />
+                    <span>{ready}</span>
+                  </div>
+                </Await>
+              )
+            )}
+          </div>
+        )
+      );
+      await runPendingSetupEffects();
+
+      // The only mounted location goes away while the new one still waits.
+      showOutside.set(false);
+      await runPendingSetupEffects();
+      await timeout();
+      expect(getTextContent(body)).toContain('Loading');
+
+      resolveReady();
+      await timeout();
+      await timeout();
+      expect(getTextContent(body.querySelector('.inside')!)).toBe(
+        'Unique DataReady'
+      );
+      body.replaceChildren();
+    });
+
+    it('should dispose a Unique kept for an Await that is discarded', async () => {
+      const renderer = getActiveRenderer() as DOMRenderer;
+      const { host: window } = renderer;
+      const uuid = crypto.randomUUID();
+      const ready = Cell.derivedAsync(async () => {
+        await new Promise<void>(() => {});
+        return 'Ready';
+      });
+      const cleanup = vi.fn();
+      const view = Cell.source<'outside' | 'waiting' | 'none'>('outside');
+
+      const UniqueContent = createUnique(() => {
+        onSetup(() => cleanup);
+        return <div>Unique Data</div>;
+      });
+
+      const { body } = window.document;
+      body.append(
+        render(
+          <div>
+            {Switch(view, {
+              outside: () => <UniqueContent id={uuid} />,
+              waiting: () => (
+                <Await fallback={<span>Loading</span>}>
+                  <UniqueContent id={uuid} />
+                  <span>{ready}</span>
+                </Await>
+              ),
+              none: () => <span>None</span>,
+            })}
+          </div>
+        )
+      );
+      await runPendingSetupEffects();
+
+      view.set('waiting');
+      await runPendingSetupEffects();
+      await timeout();
+      expect(cleanup).not.toHaveBeenCalled();
+
+      // The waiting location goes away before its Await resolves.
+      view.set('none');
+      await runPendingSetupEffects();
+      await timeout();
+      expect(cleanup).toHaveBeenCalledTimes(1);
+      body.replaceChildren();
+    });
+
     it('should resolve a pending Await subtree to the last matching Unique instance', async () => {
       const renderer = getActiveRenderer() as DOMRenderer;
       const { host: window } = renderer;

@@ -40,6 +40,17 @@ const UniqueScope = createScope('Unique');
  * @property {(() => void) | undefined} render
  * @property {boolean} isStable
  * @property {unknown[] | null} retainedNodes
+ * @property {Function} owner The Unique component that created the instance.
+ * @property {number} pendingMoves
+ * Locations inside a pending `Await` that will adopt the instance once the
+ * boundary resolves. The instance stays alive while any are waiting.
+ * @property {unknown[] | null} parkedNodes
+ * The nodes kept for a waiting location after every other location was torn
+ * down. Separate from `retainedNodes`, which the waiting location's own setup
+ * clears before it adopts the instance.
+ * @property {boolean} superseded
+ * A newer definition of the component replaced this instance in a hot
+ * update, so its locations tear it down instead of moving it.
  */
 
 /**
@@ -207,6 +218,14 @@ export function createUnique(renderFn) {
     if (!instances) stash.set(renderer, (instances = new Map()));
 
     let instance = instances.get(key);
+    // A hot update recreates the component around a new render function. An
+    // instance built by the definition it replaced would keep rendering the
+    // old code, so this location starts a fresh instance; the old one is torn
+    // down with the locations that still hold it.
+    if (instance && isOutdatedOwner(instance.owner, UniqueComponent)) {
+      instance.superseded = true;
+      instance = undefined;
+    }
     /** @type {FragmentContext | null} */
     const fragmentCtx = useFragmentCtx();
     const group = renderer.createGroup();
@@ -308,6 +327,10 @@ export function createUnique(renderFn) {
         },
         isStable: false,
         retainedNodes: null,
+        owner: UniqueComponent,
+        pendingMoves: 0,
+        parkedNodes: null,
+        superseded: false,
       };
       instance = newInstance;
       instances.set(key, newInstance);
@@ -321,6 +344,19 @@ export function createUnique(renderFn) {
       const move = () => {
         const instance = instances.get(key);
         if (!instance) return;
+
+        if (instance.journey.length === 0) {
+          // Every earlier location was torn down while this one waited for
+          // its Await boundary, and the instance was kept for it.
+          instance.journey.push([handle, group, nextProps, fragmentCtx]);
+          instance.retainedNodes = instance.parkedNodes;
+          instance.parkedNodes = null;
+          restore(instance, renderer, handle);
+          correlate(group, instance.logicalNodes, renderer, handle);
+          fragmentCtx?.invalidate();
+          queueMicrotask(() => runRestoreFns(instance));
+          return;
+        }
 
         const previousPoint = instance.journey[instance.journey.length - 1];
         const [previousHandle, previousGroup] = previousPoint;
@@ -361,21 +397,42 @@ export function createUnique(renderFn) {
         instance.pendingAwait = awaitCtx;
         instance.render();
       } else if (awaitCtx && !awaitCtx.done) {
+        const waiting = instance;
+        waiting.pendingMoves++;
         awaitCtx.finished.then(() => {
+          waiting.pendingMoves--;
           if (awaitCtx.done) move();
+          else if (
+            waiting.journey.length === 0 &&
+            waiting.pendingMoves === 0 &&
+            instances.get(key) === waiting
+          ) {
+            // The boundary was discarded and nothing else holds the instance.
+            endJourney(waiting);
+          }
         });
       } else move();
     }
+
+    /** @param {UniqueCtx} ended */
+    const endJourney = (ended) => {
+      ended.state.node.dispose();
+      restore(ended, renderer, null);
+      if (instances.get(key) === ended) instances.delete(key);
+    };
 
     onSetup(() => {
       if (!instance.isStable) instance.isStable = true;
       instance.retainedNodes = null;
 
       return () => {
-        const hmrContext = __HMR_SYMBOLS.getHMRContext();
-        if (hmrContext?.current) {
-          instance.state.node.dispose();
-          instances.delete(key);
+        if (instance.superseded) {
+          // The instance is being torn down, not moved: no move effects run.
+          const index = instance.journey.findIndex(([item]) => item === handle);
+          if (index !== -1) instance.journey.splice(index, 1);
+          if (instance.journey.length === 0 && instance.pendingMoves === 0) {
+            endJourney(instance);
+          }
           return;
         }
         const isLastHandle =
@@ -391,10 +448,13 @@ export function createUnique(renderFn) {
           }
 
           if (instance.journey.length == 0) {
+            // A location inside a pending Await will adopt the instance.
+            if (instance.pendingMoves > 0) {
+              instance.parkedNodes = instance.retainedNodes;
+              return;
+            }
             // The Unique component's journey has ended, there are no more handles.
-            instance.state.node.dispose();
-            restore(instance, renderer, null);
-            instances.delete(key);
+            endJourney(instance);
           } else {
             // There is no forward handle to restore, so we restore to the last one in the journey.
             const [lastHandle, lastGroup, lastProps, lastFragmentCtx] =
@@ -416,6 +476,25 @@ export function createUnique(renderFn) {
 
     return group;
   };
+
+  /**
+   * Whether an instance created by `owner` must be replaced when `current`
+   * renders. Only a hot update makes that true: either `owner` was replaced by
+   * `current`, or (for a definition the module does not export, which has no
+   * recorded successor) the render belongs to a hot update. A definition that
+   * `owner` itself replaced never takes the instance back.
+   *
+   * @param {Function} owner
+   * @param {Function} current
+   */
+  function isOutdatedOwner(owner, current) {
+    if (owner === current) return false;
+    if (__HMR_SYMBOLS.isSupersededBy(current, owner)) return false;
+    return (
+      __HMR_SYMBOLS.isSupersededBy(owner, current) ||
+      __HMR_SYMBOLS.getHMRContext() !== null
+    );
+  }
 
   UniqueComponent.__retendUnique = true;
   const name = renderFn.name || 'Unique.Content';

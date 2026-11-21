@@ -5,7 +5,7 @@ import { Cell, AsyncCell } from '@adbl/cells';
 import { useAwait } from './await.js';
 import { useFragmentCtx } from './fragment.js';
 import { getActiveRenderer } from './renderer.js';
-import { branchState, withState } from './scope.js';
+import { branchState, getState, withState } from './scope.js';
 
 /**
  * @template T
@@ -85,6 +85,12 @@ export function If(value, fnOrObject, elseFn) {
       return;
     }
 
+    // A promise can settle after this If is gone. The owner node outlives
+    // every branch render, so its teardown marks the If dead.
+    let alive = true;
+    getState().node.addDispose(() => {
+      alive = false;
+    });
     const stateSnapshot = branchState();
     if (value instanceof AsyncCell) useAwait()?.waitUntil(value);
     const fragmentCtx = useFragmentCtx();
@@ -122,6 +128,7 @@ export function If(value, fnOrObject, elseFn) {
      * @param {T} nextValue
      */
     const processValueChange = (nextValue) => {
+      if (!alive) return;
       stateSnapshot.node.dispose();
       const nextNodes = callback(nextValue);
       fragmentCtx?.correlate(group, nextNodes, handle);

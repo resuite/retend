@@ -45,14 +45,14 @@ export const retend = () => {
 
         return {
           code: `
-import { hotReloadModule as __HMR____ } from 'retend-web/plugins/hmr';
+import { queueHotReload as __HMR____ } from 'retend-web/plugins/hmr';
 
 ${code}
 
 if (import.meta.hot) {
-  import.meta.hot.accept(async (newModule) => {
-    __HMR____(newModule, await import(/* @vite-ignore */ import.meta.url));
-  });
+  import.meta.hot.accept((newModule) =>
+    __HMR____(newModule, import(/* @vite-ignore */ import.meta.url))
+  );
 }
           `,
           map: null,

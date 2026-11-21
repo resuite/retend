@@ -9,5 +9,6 @@ export * from './renderer.js';
 export * from './utils.js';
 export * from './unique.js';
 export * from './await.js';
+export { __HMR_RUNTIME } from './hmr.js';
 // Exported for convenience.
 export * from '@adbl/cells';

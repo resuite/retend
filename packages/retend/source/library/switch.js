@@ -5,7 +5,7 @@ import { Cell, AsyncCell } from '@adbl/cells';
 import { useAwait } from './await.js';
 import { useFragmentCtx } from './fragment.js';
 import { getActiveRenderer } from './renderer.js';
-import { branchState, withState } from './scope.js';
+import { branchState, getState, withState } from './scope.js';
 
 /**
  * @param {*} value
@@ -33,6 +33,11 @@ function createSwitch(value, cases, defaultCase, key) {
         : undefined;
     }
 
+    // See If: a promise can settle after this Switch is gone.
+    let alive = true;
+    getState().node.addDispose(() => {
+      alive = false;
+    });
     const snapshot = branchState();
     if (value instanceof AsyncCell) useAwait()?.waitUntil(value);
     const fragmentCtx = useFragmentCtx();
@@ -46,6 +51,7 @@ function createSwitch(value, cases, defaultCase, key) {
       });
     /** @param {any} nextValue */
     const processValueChange = (nextValue) => {
+      if (!alive) return;
       snapshot.node.dispose();
       const nextNodes = callback(nextValue);
       fragmentCtx?.correlate(group, nextNodes, handle);

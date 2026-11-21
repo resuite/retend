@@ -670,7 +670,7 @@ export function retendGpui(options: RetendGpuiOptions): RetendGpuiPlugin {
 
       return {
         code: `
-import { hotReloadModule as __RETEND_GPUI_HMR__ } from 'retend-gpui/plugins/hmr';
+import { queueHotReload as __RETEND_GPUI_HMR__ } from 'retend-gpui/plugins/hmr';
 
 ${code}
 
@@ -678,9 +678,9 @@ if (import.meta.hot) {
   const __RETEND_GPUI_HMR_CURRENT_MODULE__ = import(
     /* @vite-ignore */ import.meta.url
   );
-  import.meta.hot.accept(async (newModule) => {
-    __RETEND_GPUI_HMR__(newModule, await __RETEND_GPUI_HMR_CURRENT_MODULE__);
-  });
+  import.meta.hot.accept((newModule) =>
+    __RETEND_GPUI_HMR__(newModule, __RETEND_GPUI_HMR_CURRENT_MODULE__)
+  );
 }
 `,
         map: null,

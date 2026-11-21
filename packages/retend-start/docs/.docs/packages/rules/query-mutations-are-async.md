@@ -52,9 +52,9 @@ function DataList() {
   const query = useRouteQuery();
   const filterCell = query.get('filter'); // Returns Cell<string | null>
 
-  const items = Cell.derived(async () => {
-    const filter = filterCell.get();
-    return await fetchFilteredItems(filter);
+  const items = Cell.derivedAsync(async (get, signal) => {
+    const filter = get(filterCell);
+    return await fetchFilteredItems(filter, { signal });
   });
 
   return (
@@ -97,8 +97,8 @@ const handleChange = async (value) => {
 };
 
 // Use derived cells that react to query changes
-const filteredData = Cell.derived(async () => {
-  const filter = query.get('filter').get();
-  return fetchData({ filter });
+const filter = query.get('filter');
+const filteredData = Cell.derivedAsync(async (get, signal) => {
+  return fetchData({ filter: get(filter), signal });
 });
 ```

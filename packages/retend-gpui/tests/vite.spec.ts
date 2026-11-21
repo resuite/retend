@@ -337,7 +337,7 @@ describe('retendGpui Vite plugin', () => {
       path.join(root, 'source/main.ts')
     );
 
-    expect(result?.code).toContain('hotReloadModule');
+    expect(result?.code).toContain('queueHotReload');
   });
 
   it('never treats the configured application module as an HMR boundary', () => {

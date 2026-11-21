@@ -5,9 +5,15 @@ import { Cell } from '@adbl/cells';
 
 import { getGlobalContext } from '../context/index.js';
 import { getActiveRenderer, setActiveRenderer } from './renderer.js';
+// Must stay ahead of the imports that lead back into this module: see the
+// note at the top of scope-definitions.js.
+import {
+  getScopeFamily,
+  hasLinkedScopes,
+  linkScopes,
+  trackScopeDefinition,
+} from './scope-definitions.js';
 import { createNodesFromTemplate, normalizeJsxChild } from './utils.js';
-
-/** @import { SourceCell } from "@adbl/cells"; */
 
 /** @typedef {{
  *    [ComponentInvalidator]?: Cell<Function & __HMR_UpdatableFn>
@@ -16,10 +22,19 @@ import { createNodesFromTemplate, normalizeJsxChild } from './utils.js';
  */
 
 /**
+ * State shared by every component boundary refreshed during one hot update.
+ *
  * @typedef HmrContext
- * @property {Array<unknown>} old
- * @property {Array<unknown>} new
- * @property {SourceCell<Function | null>} current
+ * @property {Array<HmrDeferredRefresh>} deferred
+ * Refreshes postponed because an ancestor of the boundary is also being
+ * replaced. They run after every invalidator in the update has been set, and
+ * skip themselves when the ancestor's re-render already disposed them.
+ */
+
+/**
+ * @typedef HmrDeferredRefresh
+ * @property {number} depth The boundary's depth in the component tree.
+ * @property {() => void} run
  */
 
 /**
@@ -147,12 +162,21 @@ class EffectNode {
   #disposeFns = [];
   /** @type {Array<EffectNode>} */
   #children = [];
+  /** @type {EffectNode | null} */
+  #parent = null;
+  // Children can be detached (destroy), so ids cannot come from the length.
+  #nextChildIndex = 0;
   /** @type {ConnectedEffect[]} */
   #connectedEffects = [];
 
   /** @type {EffectPhaseValue} */
   #phase;
   #retained;
+  /**
+   * Incremented every time the node's effects are torn down, so async work
+   * started before a teardown can tell that the node it belonged to is gone.
+   */
+  #epoch = 0;
   localContext = Cell.context();
   /** @type {Renderer<any>} | undefined */
   renderer = getActiveRenderer();
@@ -244,20 +268,31 @@ class EffectNode {
     if (lifecycle !== 'deferred' && this.#canActivate()) {
       newNode.#phase = EffectPhase.Eligible;
     }
-    newNode.#id = `${this.#id}.${this.#children.length}`;
+    newNode.#id = `${this.#id}.${this.#nextChildIndex++}`;
+    newNode.#parent = this;
     this.#children.push(newNode);
     return newNode;
   }
 
   async #runSetupFns() {
     if (this.#phase !== EffectPhase.Eligible) return;
+    const epoch = this.#epoch;
     for (const effect of this.#setupFns) {
+      /** @type {EffectResult} */
+      let cleanup = undefined;
       try {
-        const cleanup = await effect();
-        if (typeof cleanup === 'function') this.#disposeFns.push(cleanup);
+        cleanup = await effect();
       } catch (error) {
         console.error(error);
       }
+      // The node was torn down while this effect was pending. Its cleanup can
+      // no longer be registered on the node, so it runs now, and the remaining
+      // effects belong to a lifecycle that has already ended.
+      if (epoch !== this.#epoch) {
+        if (typeof cleanup === 'function') runCleanup(cleanup);
+        return;
+      }
+      if (typeof cleanup === 'function') this.#disposeFns.push(cleanup);
     }
     this.#phase = EffectPhase.Active;
     await Promise.all(
@@ -285,6 +320,7 @@ class EffectNode {
   /** @param {boolean} cascading */
   #runDisposeFns(cascading) {
     if (cascading && this.#retained) return;
+    this.#epoch++;
     for (const effect of this.#disposeFns) runCleanup(effect);
     if (cascading) this.#phase = EffectPhase.Orphaned;
     else if (this.#phase === EffectPhase.Active) {
@@ -304,14 +340,35 @@ class EffectNode {
     for (const child of this.#children) child.#runConnectedDisposeFns(true);
   }
 
-  dispose() {
+  #teardown() {
     this.#runDisposeFns(false);
     this.#runConnectedDisposeFns(false);
 
     this.#setupFns.length = 0;
     this.#disposeFns.length = 0;
     this.#children.length = 0;
+    this.#nextChildIndex = 0;
+  }
+
+  /** Tears the node's effects down, leaving it ready to be rendered into again. */
+  dispose() {
+    this.#teardown();
     this.localContext = Cell.context();
+  }
+
+  /**
+   * Tears the node down for good and detaches it from its parent. Use this
+   * instead of `dispose()` for a node that will never be reused, so the parent
+   * does not keep it (and everything it references) alive.
+   */
+  destroy() {
+    this.#teardown();
+    this.#phase = EffectPhase.Orphaned;
+    const parent = this.#parent;
+    this.#parent = null;
+    if (!parent) return;
+    const index = parent.#children.indexOf(this);
+    if (index !== -1) parent.#children.splice(index, 1);
   }
 }
 
@@ -381,11 +438,12 @@ export function createScope(name) {
     value: `${key}.Provider`,
   });
 
-  /// @ts-expect-error: Vite types are not ingrained.
-  if (import.meta.hot) {
-    /// @ts-expect-error: Not used in production.
-    Scope.Provider.__isScopeProviderOf = Scope;
-  }
+  // Marks the provider so tooling and hot reloading can recognise a scope
+  // without depending on a bundler-specific `import.meta` flag, which is not
+  // defined in every environment Retend runs in (Rspack, Node).
+  /// @ts-expect-error: Not part of the public Provider type.
+  Scope.Provider.__isScopeProviderOf = Scope;
+  trackScopeDefinition(Scope, key);
 
   return Scope;
 }
@@ -401,44 +459,29 @@ export function createScope(name) {
  */
 export function useScopeContext(Scope) {
   const snapshotCtx = getState();
-  let relatedScopeData;
   let link = snapshotCtx.scopes;
   while (link) {
-    if (link.scope === Scope) {
-      relatedScopeData = link.value;
-      break;
-    }
+    if (link.scope === Scope) return /** @type {T} */ (link.value);
     link = link.parent;
   }
 
-  if (!link) {
-    // @ts-expect-error: Vite types is not ingrained.
-    if (import.meta.hot) {
-      // In HMR, scopes can change referential identity.
-      // `HmrId` helps identify them across reloads.
-      // Its not fool proof, but it works.
-      const latestInstance = Reflect.get(Scope, __HMR_SYMBOLS.OverwrittenBy);
-      if (latestInstance && latestInstance !== Scope) {
-        // Scope was previously invalidated by HMR.
-        return useScopeContext(latestInstance);
+  // After a hot update, the provider above and this consumer may hold
+  // different versions of the same scope. The nearest provider of any version
+  // in the family supplies the value. This only runs when no exact match
+  // exists, so it never changes which provider an exact lookup finds.
+  if (hasLinkedScopes() && Scope) {
+    const family = getScopeFamily(Scope);
+    link = snapshotCtx.scopes;
+    while (link) {
+      if (getScopeFamily(link.scope) === family) {
+        return /** @type {T} */ (link.value);
       }
-      const { globalData } = getGlobalContext();
-      const hmrContext = globalData.get(__HMR_SYMBOLS.HMRContextKey);
-      if (hmrContext) {
-        const activeScopes = __HMR_SYMBOLS.ScopeList;
-        const hmrId = Reflect.get(Scope, __HMR_SYMBOLS.HmrId);
-        const latestInstance = activeScopes.get(hmrId);
-        if (latestInstance && latestInstance !== Scope) {
-          Reflect.set(Scope, __HMR_SYMBOLS.OverwrittenBy, latestInstance);
-          return useScopeContext(latestInstance);
-        }
-      }
+      link = link.parent;
     }
-
-    const scopeName = Scope?.key.description || 'UnknownScope';
-    throw new MissingScopeError(scopeName);
   }
-  return /** @type {T} */ relatedScopeData;
+
+  const scopeName = Scope?.key.description || 'UnknownScope';
+  throw new MissingScopeError(scopeName);
 }
 
 export class MissingScopeError extends Error {
@@ -683,13 +726,15 @@ export async function runPendingSetupEffects() {
 const RetendComponentTree = createScope('retend:RetendComponentTree');
 const ComponentInvalidator = Symbol('Invalidator');
 
+/**
+ * Maps a hot-replaced component to the function that replaced it.
+ * @type {WeakMap<Function, Function>}
+ */
+const componentSuccessors = new WeakMap();
+
 export const __HMR_SYMBOLS = {
   ComponentInvalidator,
-  OverwrittenBy: Symbol('OverwrittenBy'),
-  HmrId: Symbol('HmrId'),
   HMRContextKey: Symbol('HMRContext'),
-  HMRScopeContext: Symbol('HMRScopeContext'),
-  ScopeList: new Map(),
   RetendComponentTree,
   useComponentAncestry() {
     try {
@@ -701,6 +746,63 @@ export const __HMR_SYMBOLS = {
   /** @returns {HmrContext | null} */
   getHMRContext() {
     const { globalData } = getGlobalContext();
-    return globalData.get(__HMR_SYMBOLS.HMRContextKey);
+    return globalData.get(__HMR_SYMBOLS.HMRContextKey) ?? null;
   },
+  /**
+   * Records that `next` replaces `previous` in a hot update.
+   * @param {Function} previous
+   * @param {Function} next
+   */
+  replaceComponent(previous, next) {
+    if (previous === next) return;
+    // The newest version has no successor. Clearing it also breaks the cycle
+    // that reverting a module to an earlier version would otherwise create.
+    componentSuccessors.delete(next);
+    componentSuccessors.set(previous, next);
+  },
+  /**
+   * Resolves a component to the newest version that replaced it.
+   * @template {Function} F
+   * @param {F} component
+   * @returns {F}
+   */
+  latestComponent(component) {
+    // replaceComponent keeps the chain acyclic, so this always ends.
+    let current = component;
+    for (let next; (next = componentSuccessors.get(current)); ) {
+      current = /** @type {F} */ (next);
+    }
+    return current;
+  },
+  /**
+   * Whether `older` has been replaced, directly or transitively, by `newer`.
+   * @param {Function} older
+   * @param {Function} newer
+   */
+  isSupersededBy(older, newer) {
+    let current = componentSuccessors.get(older);
+    for (; current; current = componentSuccessors.get(current)) {
+      if (current === newer) return true;
+    }
+    return false;
+  },
+  /**
+   * Whether `value` is a scope created by `createScope`.
+   * @param {unknown} value
+   * @returns {value is Scope}
+   */
+  isScope(value) {
+    if (!value || typeof value !== 'object') return false;
+    const provider = Reflect.get(value, 'Provider');
+    return (
+      typeof provider === 'function' &&
+      Reflect.get(provider, '__isScopeProviderOf') === value
+    );
+  },
+  /**
+   * Links a scope recreated by a hot update to the scope it replaces.
+   * @param {Scope} previous
+   * @param {Scope} next
+   */
+  linkScopes,
 };

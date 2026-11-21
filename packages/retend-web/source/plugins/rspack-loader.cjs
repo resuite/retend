@@ -35,7 +35,7 @@ module.exports = function retendRspackLoader(source) {
 
   return `
 import * as __RETEND_HMR_MODULE__ from ${proxy};
-import { hotReloadModule as __HMR____ } from 'retend-web/plugins/hmr';
+import { queueHotReload as __HMR____ } from 'retend-web/plugins/hmr';
 
 export * from ${proxy};
 ${defaultExport}
@@ -45,11 +45,12 @@ let __RETEND_PREVIOUS_MODULE__ = { ...__RETEND_HMR_MODULE__ };
 if (import.meta.webpackHot) {
   import.meta.webpackHot.accept(${proxy}, () => {
     const __RETEND_NEXT_MODULE__ = { ...__RETEND_HMR_MODULE__ };
-    __HMR____(
+    const __RETEND_UPDATE__ = __HMR____(
       __RETEND_NEXT_MODULE__,
       __RETEND_PREVIOUS_MODULE__
     );
     __RETEND_PREVIOUS_MODULE__ = __RETEND_NEXT_MODULE__;
+    return __RETEND_UPDATE__;
   });
 }
 `;
