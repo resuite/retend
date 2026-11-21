@@ -9,7 +9,7 @@
   "bracketSpacing": true,
   "arrowParens": "always",
   "endOfLine": "lf",
-  "ignorePatterns": [],
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**"],
   "experimentalTailwindcss": {},
   "sortImports": {
     "groups": [
