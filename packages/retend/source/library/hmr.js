@@ -127,6 +127,10 @@ function applyHotUpdate(modules, options = {}) {
   /** @type {HmrContext} */
   const context = { deferred: [] };
   const { globalData } = getGlobalContext();
+  // An update can start while another update's render is in flight (a replaced
+  // component mounts a module that is itself being replaced), so restore the
+  // outer context instead of clearing it.
+  const previousContext = globalData.get(__HMR_SYMBOLS.HMRContextKey);
   globalData.set(__HMR_SYMBOLS.HMRContextKey, context);
   try {
     for (const { next, invalidator } of updates) {
@@ -151,7 +155,11 @@ function applyHotUpdate(modules, options = {}) {
       }
     }
   } finally {
-    globalData.set(__HMR_SYMBOLS.HMRContextKey, null);
+    if (previousContext) {
+      globalData.set(__HMR_SYMBOLS.HMRContextKey, previousContext);
+    } else {
+      globalData.delete(__HMR_SYMBOLS.HMRContextKey);
+    }
   }
 
   for (const error of errors) console.error('HMR Update Error: ', error);
