@@ -159,12 +159,16 @@ function createStorageOptions(key, storageType) {
         coreCell.set(value);
       });
 
+      // coreCell is shared and long-lived, so it must not keep returnCell
+      // alive. Hold it weakly and unsubscribe once it has been collected.
+      const returnCellRef = new WeakRef(returnCell);
       /** @param {typeof initialValue} value */
       const update = (value) => {
-        returnCell.set(value);
+        const cell = returnCellRef.deref();
+        if (cell) cell.set(value);
+        else coreCell.ignore(update);
       };
-      coreCell.listen(update, { weak: true });
-      Reflect.set(returnCell, '__:update', update);
+      coreCell.listen(update);
       return returnCell;
     },
   });
