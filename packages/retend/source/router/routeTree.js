@@ -159,6 +159,9 @@ export class EagerRoute extends Route {
 
 /** @template T */
 export class LazyRoute extends Route {
+  /** @type {Promise<EagerRoute<T>> | null} */
+  #unrolled = null;
+
   /**
    * @param {string} path
    * @param {Lazy<RouteRecord<T>>} subtree
@@ -169,10 +172,26 @@ export class LazyRoute extends Route {
   }
 
   /**
+   * Loads the subtree once. Every caller gets the same eager route, however
+   * many matches load it, in one navigation or in navigations running at the
+   * same time. A failed load is not kept, so the next navigation retries it.
+   *
    * @param {EagerRoute<T>} [parent]
    * @returns {Promise<EagerRoute<T>>}
    */
-  async unroll(parent) {
+  unroll(parent) {
+    this.#unrolled ??= this.#load(parent).catch((error) => {
+      this.#unrolled = null;
+      throw error;
+    });
+    return this.#unrolled;
+  }
+
+  /**
+   * @param {EagerRoute<T>} [parent]
+   * @returns {Promise<EagerRoute<T>>}
+   */
+  async #load(parent) {
     let record = await this.subtree.unwrap();
     while ('subtree' in record) {
       record = await record.subtree.unwrap();
@@ -398,14 +417,16 @@ export class RouteTree {
    * @param {EagerRoute<T>} [parent]
    */
   async flattenRoute(route, parent) {
-    const resolved =
-      route instanceof LazyRoute ? await route.unroll(parent) : route;
+    if (!(route instanceof LazyRoute)) return route;
+    const resolved = await route.unroll(parent);
     // Fills out the route tree with eager routes for faster subsequent loads.
-    if (resolved !== route) {
-      // only scenario where a route has no parents is if its at the root level.
-      const children = parent?.children ?? this.roots;
-      children.splice(children.indexOf(route), 1, resolved);
-    }
+    // The lazy route may already have been replaced, by an earlier step of
+    // this match or by another navigation that loaded it at the same time.
+    // splice(-1, ...) would then replace the last sibling instead.
+    // Only a route at the root level has no parent.
+    const children = parent?.children ?? this.roots;
+    const index = children.indexOf(route);
+    if (index !== -1) children.splice(index, 1, resolved);
     return resolved;
   }
 
