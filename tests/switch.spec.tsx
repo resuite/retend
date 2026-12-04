@@ -245,6 +245,51 @@ const runTests = () => {
     await slow;
     expect(getTextContent(result)).toBe('fresh');
   });
+
+  it('should render the default case when OnProperty is given null', () => {
+    const renderer = getActiveRenderer();
+    const user = Cell.source<{ role: string } | null>(null);
+    const App = () => (
+      <div>
+        {Switch.OnProperty(
+          user,
+          'role',
+          { admin: () => <span>Admin</span> },
+          () => (
+            <span>None</span>
+          )
+        )}
+      </div>
+    );
+    const result = renderer.render(App) as NodeLike;
+    expect(getTextContent(result)).toBe('None');
+
+    user.set({ role: 'admin' });
+    expect(getTextContent(result)).toBe('Admin');
+
+    user.set(null);
+    expect(getTextContent(result)).toBe('None');
+  });
+
+  it('should not treat inherited object properties as cases', () => {
+    const renderer = getActiveRenderer();
+    const route = Cell.source('toString');
+    const App = () => (
+      <div>
+        {Switch(route, { home: () => <span>Home</span> }, () => (
+          <span>404</span>
+        ))}
+        {Switch('constructor', { home: () => <span>Home</span> }, () => (
+          <span>404</span>
+        ))}
+      </div>
+    );
+    const result = renderer.render(App) as NodeLike;
+    expect(getTextContent(result)).toBe('404404');
+
+    route.set('home');
+    expect(getTextContent(result)).toBe('Home404');
+  });
 };
 
 describe('Switch', () => {

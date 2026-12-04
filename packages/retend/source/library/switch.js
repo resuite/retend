@@ -23,9 +23,21 @@ function createSwitch(value, cases, defaultCase, key) {
     }
 
     /** @param {any} current */
-    const select = (current) => (key === null ? current : current[key]);
+    const select = (current) => (key === null ? current : current?.[key]);
+    /**
+     * The case for a discriminant, if `cases` defines one itself. Inherited
+     * properties do not count, so a value such as "toString" falls through to
+     * the default case instead of calling an Object.prototype method.
+     * @param {any} discriminant
+     */
+    const caseFor = (discriminant) => {
+      if (discriminant === null || discriminant === undefined) return;
+      if (!Object.hasOwn(cases, discriminant)) return;
+      const caller = cases[discriminant];
+      return typeof caller === 'function' ? caller : undefined;
+    };
     if (!Cell.isCell(value)) {
-      const caller = cases[select(value)];
+      const caller = caseFor(select(value));
       if (caller)
         return renderer.handleComponent(caller, key === null ? [] : [value]);
       return defaultCase
@@ -45,7 +57,7 @@ function createSwitch(value, cases, defaultCase, key) {
     /** @param {any} current */
     const callback = (current) =>
       withState(snapshot, () => {
-        const caller = cases[select(current)] || defaultCase;
+        const caller = caseFor(select(current)) || defaultCase;
         if (!caller) return [];
         return [renderer.handleComponent(caller, [current], snapshot)].flat();
       });
