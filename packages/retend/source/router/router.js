@@ -79,7 +79,14 @@ export class Router extends EventTarget {
   /** @type {string | null} */
   #lock = null;
   #currentPath;
-  #isNavigating = false;
+  /** Navigations started and not yet finished, redirects included. */
+  #pendingNavigations = 0;
+  /**
+   * Incremented by every navigation. A navigation that finds a newer one has
+   * started stops before it changes anything, so the last one started wins
+   * however long each one takes.
+   */
+  #navigationId = 0;
   /** @type {string[]} */
   #history = [];
   /** @type {RouterMiddleware[]} */
@@ -101,7 +108,7 @@ export class Router extends EventTarget {
   Link = Link;
 
   get isNavigating() {
-    return this.#isNavigating;
+    return this.#pendingNavigations > 0;
   }
 
   get title() {
@@ -270,6 +277,7 @@ export class Router extends EventTarget {
     this.dispatchEvent(beforeEvent);
     if (beforeEvent.defaultPrevented) return;
 
+    const navigationId = ++this.#navigationId;
     const callback = async () => {
       // A sync adopts a URL the browser already shows, so a redirect from
       // it replaces that entry.
@@ -278,6 +286,7 @@ export class Router extends EventTarget {
         path,
         replace,
         transitionTypes,
+        navigationId,
         redirectReplace
       );
       if (navigate && wasLoaded) {
@@ -412,14 +421,25 @@ export class Router extends EventTarget {
    * @param {string} path
    * @param {boolean | undefined} replace
    * @param {string[]} transitionTypes
+   * @param {number} navigationId The number this navigation was given when
+   * it started.
    * @param {boolean} [redirectReplace] Whether a redirect from this path
    * replaces the current history entry. A redirect handles history the way
    * the navigation that reached it would have: a pushed navigation redirects
    * with a push, so the page it left stays in history.
    * @returns {Promise<boolean>} A promise that resolves to `true` if the route was loaded successfully, `false` otherwise.
    */
-  async #update(path, replace, transitionTypes, redirectReplace = false) {
+  async #update(
+    path,
+    replace,
+    transitionTypes,
+    navigationId,
+    redirectReplace = false
+  ) {
     if (path === '#') return false;
+    // A newer navigation started while this one waited: it stops here,
+    // before changing anything.
+    const isStale = () => navigationId !== this.#navigationId;
 
     // Change Event
     const thisPath = this.#getCurrentPath();
@@ -430,6 +450,7 @@ export class Router extends EventTarget {
 
     // Matching
     const result = await this.#routeTree.match(path);
+    if (isStale()) return false;
     let nextNode = result.subTree;
     let title = '';
     let deepTransition = null;
@@ -470,6 +491,7 @@ export class Router extends EventTarget {
       target,
       currentPath
     );
+    if (isStale()) return false;
     if (finalPath !== path) {
       if (finalPath !== undefined) {
         await this.navigate(finalPath, { replace: redirectReplace });
@@ -483,6 +505,7 @@ export class Router extends EventTarget {
     }
 
     const { chain, metadata } = await this.#flattenRouteChain(result);
+    if (isStale()) return false;
     Cell.batch(() => {
       const fullPath = constructURL(target.path, result);
       this.#currentPath.set({
@@ -532,16 +555,18 @@ export class Router extends EventTarget {
    * 4. Updates the browser history
    *
    * @param {string} path - The path to navigate to
+   * When navigations overlap, the one started last wins.
+   *
    * @param {NavigationOptions} [options]
    * @return {Promise<void>} A promise that resolves when the navigation is complete.
    */
   async navigate(path, options) {
     if (!this.#assertNotLocked(path)) return;
-    this.#isNavigating = true;
+    this.#pendingNavigations++;
     try {
       await this.#load({ rawPath: path, navigate: true, ...options });
     } finally {
-      this.#isNavigating = false;
+      this.#pendingNavigations--;
     }
   }
 
@@ -576,11 +601,11 @@ export class Router extends EventTarget {
    */
   async replace(path) {
     if (!this.#assertNotLocked(path)) return;
-    this.#isNavigating = true;
+    this.#pendingNavigations++;
     try {
       await this.#load({ rawPath: path, navigate: true, replace: true });
     } finally {
-      this.#isNavigating = false;
+      this.#pendingNavigations--;
     }
   }
 
@@ -594,12 +619,12 @@ export class Router extends EventTarget {
    * @return {Promise<void>} A promise that resolves when the sync completes.
    */
   async sync(path) {
-    if (this.#isNavigating) return;
-    this.#isNavigating = true;
+    if (this.isNavigating) return;
+    this.#pendingNavigations++;
     try {
       await this.#load({ rawPath: path, navigate: false });
     } finally {
-      this.#isNavigating = false;
+      this.#pendingNavigations--;
     }
   }
 
@@ -607,7 +632,7 @@ export class Router extends EventTarget {
     const lastPath = this.#history[this.#history.length - 2];
     if (!lastPath) return;
     if (!this.#assertNotLocked(lastPath)) return;
-    this.#isNavigating = true;
+    this.#pendingNavigations++;
     try {
       const oldHistoryLength = this.#history.length;
       const currentPath = this.#history.pop();
@@ -623,8 +648,14 @@ export class Router extends EventTarget {
       /** @type {string[]} */
       const transitionTypes = [];
 
+      const navigationId = ++this.#navigationId;
       const callback = async () => {
-        const wasLoaded = await this.#update(lastPath, false, transitionTypes);
+        const wasLoaded = await this.#update(
+          lastPath,
+          false,
+          transitionTypes,
+          navigationId
+        );
         if (!wasLoaded) {
           restoreCurrentPath();
           return;
@@ -645,7 +676,7 @@ export class Router extends EventTarget {
         throw error;
       }
     } finally {
-      this.#isNavigating = false;
+      this.#pendingNavigations--;
     }
   }
 
