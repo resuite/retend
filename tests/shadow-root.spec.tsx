@@ -118,6 +118,31 @@ const runTests = () => {
     expect(getTextContent(first)).toBe('First');
     expect(getTextContent(second)).toBe('Second');
   });
+
+  it('should render 0 inside a shadow root', () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const App = () => (
+      <div>
+        <section>
+          <ShadowRoot>{0}</ShadowRoot>
+        </section>
+        <article>
+          <ShadowRoot>
+            {0}
+            <span> items</span>
+          </ShadowRoot>
+        </article>
+      </div>
+    );
+    const result = renderer.render(App) as HTMLElement & VElement;
+    const alone = result.querySelector('section')?.shadowRoot;
+    const withSibling = result.querySelector('article')?.shadowRoot;
+
+    assert(alone);
+    assert(withSibling);
+    expect(getTextContent(alone)).toBe('0');
+    expect(getTextContent(withSibling)).toBe('0 items');
+  });
 };
 
 describe('ShadowRoot', () => {
