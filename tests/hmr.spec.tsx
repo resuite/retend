@@ -15,6 +15,7 @@ import {
   onSetup,
   runPendingSetupEffects,
   useScopeContext,
+  __HMR_RUNTIME,
 } from 'retend';
 import { ShadowRoot } from 'retend-web';
 import {
@@ -50,6 +51,45 @@ const deferred = () => {
 };
 
 describe('retend-web component HMR boundaries', () => {
+  it('does not pass extra arguments to a component rendered without props', () => {
+    const { hmr, mount } = setupDom();
+    let received: unknown[] | null = null;
+    function Panel(...args: unknown[]) {
+      received = args;
+      return <div>panel</div>;
+    }
+
+    mount(() => hmr(Panel));
+    expect(received).toEqual([]);
+  });
+
+  it('applies each queued module update with the options it was queued with', async () => {
+    const { hmr, mount } = setupDom();
+    function Panel() {
+      return <div>panel</div>;
+    }
+    function Other() {
+      return <div>other</div>;
+    }
+    function NextOther() {
+      return <div>next</div>;
+    }
+    mount(() => hmr(Panel));
+
+    // Queued in one batch: the first without options, the second strict.
+    const first = __HMR_RUNTIME.queueHotReload({ Other: NextOther }, { Other });
+    const second = __HMR_RUNTIME.queueHotReload(
+      {},
+      { Panel },
+      { strict: true }
+    );
+
+    await expect(second).rejects.toThrow(
+      'Cannot hot-reload rendered export `Panel`'
+    );
+    await expect(first).rejects.toThrow();
+  });
+
   it('keeps the previous component alive after a failed HMR render', async () => {
     const renderer = getActiveRenderer() as DOMRenderer;
     const { document } = renderer.host;
