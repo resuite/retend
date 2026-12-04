@@ -69,7 +69,7 @@ export function If(value, fnOrObject, elseFn) {
         return;
       }
 
-      if (typeof fnOrObject === 'object') {
+      if (typeof fnOrObject === 'object' && fnOrObject !== null) {
         if (value && 'true' in fnOrObject) {
           return renderer.handleComponent(fnOrObject.true, [value]);
         }
@@ -77,6 +77,8 @@ export function If(value, fnOrObject, elseFn) {
         if (!value && 'false' in fnOrObject) {
           return renderer.handleComponent(fnOrObject.false, []);
         }
+        // A condition object may define only one branch.
+        return;
       }
 
       console.error(
@@ -106,7 +108,7 @@ export function If(value, fnOrObject, elseFn) {
         if (typeof fnOrObject === 'function') {
           caller = _value ? fnOrObject : elseFn;
           if (!caller) return [];
-        } else if (typeof fnOrObject === 'object') {
+        } else if (typeof fnOrObject === 'object' && fnOrObject !== null) {
           if (_value && 'true' in fnOrObject) caller = fnOrObject.true;
           else if (!_value && 'false' in fnOrObject) caller = fnOrObject.false;
           else return [];
