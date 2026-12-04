@@ -3,6 +3,7 @@ import type { DOMRenderer } from 'retend-web';
 import {
   Await,
   Cell,
+  For,
   If,
   Switch,
   createScope,
@@ -2118,6 +2119,64 @@ describe('Unique', () => {
 
       expect(cleanupFn).toHaveBeenCalledTimes(1);
       body.replaceChildren();
+    });
+
+    it('should dispose when its last location is removed from a For', async () => {
+      const cleanupFn = vi.fn();
+      const Item = createUnique<{ id: string }>(() => {
+        onSetup(() => cleanupFn);
+        return <div>Item</div>;
+      });
+
+      const ids = Cell.source([crypto.randomUUID()]);
+      const app = render(
+        <div>
+          {For(ids, (id) => (
+            <Item id={id} />
+          ))}
+        </div>
+      );
+      window.document.body.append(app);
+      await runPendingSetupEffects();
+      expect(cleanupFn).not.toHaveBeenCalled();
+
+      // Nothing new is shown in its place, so nothing is activated.
+      ids.set([]);
+      await timeout(20);
+
+      expect(cleanupFn).toHaveBeenCalledTimes(1);
+      window.document.body.replaceChildren();
+    });
+
+    it('should dispose a nested Unique when the Unique around it is removed', async () => {
+      const cleanupFn = vi.fn();
+      const Inner = createUnique(() => {
+        onSetup(() => cleanupFn);
+        return <span>Inner</span>;
+      });
+      const Outer = createUnique(() => (
+        <div>
+          <Inner />
+        </div>
+      ));
+
+      const show = Cell.source(true);
+      const app = render(
+        <div>
+          {If(show, () => (
+            <Outer />
+          ))}
+        </div>
+      );
+      window.document.body.append(app);
+      await runPendingSetupEffects();
+      expect(cleanupFn).not.toHaveBeenCalled();
+
+      show.set(false);
+      await timeout(20);
+
+      expect(cleanupFn).toHaveBeenCalledTimes(1);
+      window.document.body.replaceChildren();
     });
 
     it('should pass props as a reactive Cell', async () => {

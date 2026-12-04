@@ -141,6 +141,29 @@ const retain = (inst, renderer) => {
 };
 
 /**
+ * Runs `teardown` once a location that could take over from the last one has
+ * had the chance to render: at the next activation, or at the latest when the
+ * current task ends. A removal that activates nothing (a For losing items, or
+ * a nested Unique whose parent already activated) would otherwise never be
+ * torn down.
+ *
+ * @param {EventTarget} host
+ * @param {() => void} teardown
+ */
+const scheduleTeardown = (host, teardown) => {
+  let done = false;
+  const run = () => {
+    if (done) return;
+    done = true;
+    host.removeEventListener('retend:activate', run);
+    clearTimeout(timer);
+    teardown();
+  };
+  host.addEventListener('retend:activate', run, { once: true });
+  const timer = setTimeout(run, 0);
+};
+
+/**
  * @param {UniqueCtx} inst
  * @param {Renderer<any>} renderer
  * @param {any | null} handle
@@ -470,7 +493,7 @@ export function createUnique(renderFn) {
         };
         const hasRestoreTarget = instance.journey.length > 1;
         if (hasRestoreTarget) queueMicrotask(teardown);
-        else host.addEventListener('retend:activate', teardown, { once: true });
+        else scheduleTeardown(host, teardown);
       };
     });
 
