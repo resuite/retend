@@ -36,14 +36,25 @@ function createSwitch(value, cases, defaultCase, key) {
       const caller = cases[discriminant];
       return typeof caller === 'function' ? caller : undefined;
     };
-    if (!Cell.isCell(value)) {
-      const caller = caseFor(select(value));
-      if (caller)
-        return renderer.handleComponent(caller, key === null ? [] : [value]);
-      return defaultCase
-        ? renderer.handleComponent(defaultCase, [value])
-        : undefined;
-    }
+    /**
+     * Renders the selected case. A case of `Switch` takes no arguments (the
+     * discriminant is already known); a case of `Switch.OnProperty` and the
+     * default case receive the value.
+     * @param {any} current
+     * @param {any} [snapshot]
+     */
+    const renderCase = (current, snapshot) => {
+      const caller = caseFor(select(current));
+      if (caller) {
+        const args = key === null ? [] : [current];
+        return renderer.handleComponent(caller, args, snapshot);
+      }
+      if (defaultCase) {
+        return renderer.handleComponent(defaultCase, [current], snapshot);
+      }
+    };
+
+    if (!Cell.isCell(value)) return renderCase(value);
 
     // See If: a promise can settle after this Switch is gone.
     let alive = true;
@@ -57,9 +68,8 @@ function createSwitch(value, cases, defaultCase, key) {
     /** @param {any} current */
     const callback = (current) =>
       withState(snapshot, () => {
-        const caller = caseFor(select(current)) || defaultCase;
-        if (!caller) return [];
-        return [renderer.handleComponent(caller, [current], snapshot)].flat();
+        const nodes = renderCase(current, snapshot);
+        return nodes === undefined ? [] : [nodes].flat();
       });
     /** @param {any} nextValue */
     const processValueChange = (nextValue) => {

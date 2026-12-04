@@ -290,6 +290,42 @@ const runTests = () => {
     route.set('home');
     expect(getTextContent(result)).toBe('Home404');
   });
+  it('should call a reactive case without arguments, and the default with the value', () => {
+    const renderer = getActiveRenderer();
+    function HomeView(props = { title: 'Home' }) {
+      return <h1>{props.title}</h1>;
+    }
+    const route = Cell.source('home');
+    const App = () => (
+      <div>
+        {Switch(route, { home: HomeView }, (value) => (
+          <span>{value}</span>
+        ))}
+      </div>
+    );
+    const result = renderer.render(App) as NodeLike;
+    expect(getTextContent(result)).toBe('Home');
+
+    route.set('about');
+    expect(getTextContent(result)).toBe('about');
+
+    route.set('home');
+    expect(getTextContent(result)).toBe('Home');
+  });
+
+  it('should pass the object to a reactive OnProperty case', () => {
+    const renderer = getActiveRenderer();
+    const user = Cell.source({ role: 'admin', name: 'Ada' });
+    const App = () => (
+      <div>
+        {Switch.OnProperty(user, 'role', {
+          admin: (current) => <span>{current.name}</span>,
+        })}
+      </div>
+    );
+    const result = renderer.render(App) as NodeLike;
+    expect(getTextContent(result)).toBe('Ada');
+  });
 };
 
 describe('Switch', () => {
