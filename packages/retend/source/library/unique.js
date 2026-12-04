@@ -11,6 +11,7 @@ import {
   __HMR_SYMBOLS,
   branchState,
   createScope,
+  getState,
   MissingScopeError,
   onSetup,
   useScopeContext,
@@ -107,7 +108,9 @@ export function onMove(callback) {
   try {
     const set = useScopeContext(UniqueScope);
     set.add(callback);
-    onSetup(() => () => set.delete(callback));
+    // Removed with the branch that registered it, even when that branch is
+    // disposed before its setup effects ever ran.
+    getState().node.addDispose(() => set.delete(callback));
   } catch (cause) {
     if (cause instanceof MissingScopeError) {
       const message = `onMove() cannot be used outside a unique subtree.`;
@@ -135,8 +138,8 @@ const retain = (inst, renderer) => {
     }
   }
 
-  const handle = inst.journey[inst.journey.length - 1][0];
-  inst.retainedNodes = renderer.getHandleNodes(handle);
+  const lastPoint = inst.journey[inst.journey.length - 1];
+  inst.retainedNodes = lastPoint ? renderer.getHandleNodes(lastPoint[0]) : [];
   return inst.retainedNodes;
 };
 
@@ -365,14 +368,16 @@ export function createUnique(renderFn) {
       instances.set(key, newInstance);
       newInstance.render?.();
     } else {
-      instance.props.set(nextProps);
-
       // In the case where there are multiple awaiting instances, we
       // keep moving the retained nodes forward until the last location wins.
       const length = instance.journey.length;
       const move = () => {
         const instance = instances.get(key);
         if (!instance) return;
+        // The props change only once this location takes the instance, so a
+        // location still inside a pending Await does not reach into the one
+        // currently showing it.
+        instance.props.set(nextProps);
 
         if (instance.journey.length === 0) {
           // Every earlier location was torn down while this one waited for
@@ -421,6 +426,8 @@ export function createUnique(renderFn) {
         fragmentCtx?.invalidate();
       };
       if (instance.render) {
+        // Not rendered anywhere yet, so the new props can apply at once.
+        instance.props.set(nextProps);
         instance.journey = [[handle, group, nextProps, fragmentCtx]];
         /** @type {{ handle: any }} */ (instance.state.data).handle = handle;
         instance.pendingAwait = awaitCtx;
@@ -468,8 +475,8 @@ export function createUnique(renderFn) {
           }
           return;
         }
-        const isLastHandle =
-          instance.journey[instance.journey.length - 1][0] === handle;
+        const lastPoint = instance.journey[instance.journey.length - 1];
+        const isLastHandle = lastPoint !== undefined && lastPoint[0] === handle;
         if (isLastHandle) retain(instance, renderer);
 
         const teardown = () => {

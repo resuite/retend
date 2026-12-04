@@ -2185,6 +2185,93 @@ describe('Unique', () => {
       window.document.body.replaceChildren();
     });
 
+    it('should drop an onMove callback whose branch was removed before setup', async () => {
+      let moveCalls = 0;
+      const showSub = Cell.source(true);
+      const Box = createUnique(() => (
+        <div>
+          {If(showSub, () => {
+            onMove(() => {
+              moveCalls++;
+            });
+            return <span>sub</span>;
+          })}
+        </div>
+      ));
+
+      const slot = Cell.source<'a' | 'b'>('a');
+      const app = render(
+        <div>
+          {If(
+            Cell.derived(() => slot.get() === 'a'),
+            () => (
+              <Box />
+            )
+          )}
+          {If(
+            Cell.derived(() => slot.get() === 'b'),
+            () => (
+              <Box />
+            )
+          )}
+        </div>
+      );
+      window.document.body.append(app);
+      // The branch goes away before its setup effects have run.
+      showSub.set(false);
+      await runPendingSetupEffects();
+
+      slot.set('b');
+      await timeout(20);
+
+      expect(moveCalls).toBe(0);
+      window.document.body.replaceChildren();
+    });
+
+    it('should keep its current props until it moves into a pending Await', async () => {
+      const Label = createUnique<{ text: string }>((props) => (
+        <span>{Cell.derived(() => props.get().text)}</span>
+      ));
+      let resolve!: (value: string) => void;
+      const data = Cell.derivedAsync(
+        () =>
+          new Promise<string>((done) => {
+            resolve = done;
+          })
+      );
+      const showSecond = Cell.source(false);
+
+      const app = render(
+        <div>
+          <section>
+            <Label text="first" />
+          </section>
+          <article>
+            {If(showSecond, () => (
+              <Await fallback={<span>loading</span>}>
+                <Label text="second" />
+                <span>{data}</span>
+              </Await>
+            ))}
+          </article>
+        </div>
+      );
+      window.document.body.append(app);
+      await runPendingSetupEffects();
+      const section = app.querySelector('section')!;
+      const article = app.querySelector('article')!;
+      expect(getTextContent(section)).toBe('first');
+
+      showSecond.set(true);
+      // Still waiting for the Await: the instance has not moved yet.
+      expect(getTextContent(section)).toBe('first');
+
+      resolve('!');
+      await timeout(20);
+      expect(getTextContent(article)).toBe('second!');
+      window.document.body.replaceChildren();
+    });
+
     it('should pass props as a reactive Cell', async () => {
       const renderer = getActiveRenderer() as DOMRenderer;
       const { host: window } = renderer;
