@@ -1,4 +1,4 @@
-import { Cell, If, getActiveRenderer } from 'retend';
+import { Cell, Fragment, If, getActiveRenderer, h } from 'retend';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -42,6 +42,18 @@ const runTests = () => {
     show.set(true);
     count.set(1);
     expect(getTextContent(result)).toBe('1');
+  });
+
+  it('renders elements and fragments created without props', () => {
+    const renderer = getActiveRenderer();
+    const App = () => (
+      <section>
+        {h('span', undefined)}
+        {h(Fragment, null)}
+      </section>
+    );
+    const result = renderer.render(App) as NodeLike;
+    expect(result.querySelectorAll('span')).toHaveLength(1);
   });
 };
 

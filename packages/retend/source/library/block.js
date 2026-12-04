@@ -28,7 +28,7 @@ export class Block {
     const { fileData, kind, props, tagOrFn } = this;
 
     if (kind === 2) {
-      if (!('ref' in props && props.ref instanceof SourceCell)) {
+      if (!(props?.ref instanceof SourceCell)) {
         const group = renderer.createGroup();
         const children = createNodesFromTemplate(props?.children, renderer);
         linkNodes(group, children, renderer);
