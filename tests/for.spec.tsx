@@ -495,14 +495,16 @@ const runTests = () => {
 
   it('should handle function key with primitive items', () => {
     const items = Cell.source(['apple', 'banana', 'cherry']);
+    const rendered: string[] = [];
 
     const App = () => (
       <div>
         {For(
           items,
-          (item) => (
-            <span>{item}</span>
-          ),
+          (item) => {
+            rendered.push(item);
+            return <span>{item}</span>;
+          },
           { key: (item) => item.toUpperCase() }
         )}
       </div>
@@ -513,7 +515,76 @@ const runTests = () => {
 
     items.set(['APPLE', 'banana', 'cherry', 'date']);
 
-    expect(getTextContent(result)).toBe('APPLEbananacherrydate');
+    // 'APPLE' has the same key as 'apple', so the existing item is kept, as
+    // it would be for objects; only 'date' is new.
+    expect(getTextContent(result)).toBe('applebananacherrydate');
+    expect(rendered).toEqual(['apple', 'banana', 'cherry', 'date']);
+  });
+
+  it('should keep the elements of primitive items whose function key is unchanged', () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const { host: window } = renderer;
+    const items = Cell.source(['a', 'b']);
+
+    const App = () => (
+      <div>
+        {For(
+          items,
+          (item) => (
+            <span>{item}</span>
+          ),
+          { key: (item) => item }
+        )}
+      </div>
+    );
+    const result = renderer.render(App) as HTMLElement & VElement;
+    window.document.body.append(result as unknown as Node & VNode);
+    const [spanA, spanB] = Array.from(result.querySelectorAll('span'));
+
+    items.set(['z', 'a', 'b']);
+
+    const spans = Array.from(result.querySelectorAll('span'));
+    expect(getTextContent(result)).toBe('zab');
+    expect(spans[1]).toBe(spanA);
+    expect(spans[2]).toBe(spanB);
+  });
+
+  it('should render registered symbols', () => {
+    const first = Symbol.for('retend-for-first');
+    const second = Symbol.for('retend-for-second');
+    const items = Cell.source([first]);
+
+    const App = () => (
+      <div>
+        {For(items, (item) => (
+          <span>{String(item)}</span>
+        ))}
+      </div>
+    );
+    const result = render(App);
+    expect(getTextContent(result)).toBe('Symbol(retend-for-first)');
+
+    items.set([first, second]);
+    expect(getTextContent(result)).toBe(
+      'Symbol(retend-for-first)Symbol(retend-for-second)'
+    );
+  });
+
+  it('should not mistake values of different types for the same item', () => {
+    const items = Cell.source<unknown[]>([1, null]);
+
+    const App = () => (
+      <div>
+        {For(items, (item) => (
+          <span>{`${typeof item}:${String(item)} `}</span>
+        ))}
+      </div>
+    );
+    const result = render(App);
+    expect(getTextContent(result)).toBe('number:1 object:null ');
+
+    items.set(['1', undefined]);
+    expect(getTextContent(result)).toBe('string:1 undefined:undefined ');
   });
 
   it('should handle function key that returns null/undefined', () => {

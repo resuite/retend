@@ -135,23 +135,30 @@ export function For(list, fn, options) {
      * @param {number} i
      */
     const retrieveOrSetItemKey = (item, i) => {
-      let itemKey;
-      const isObject = item && /^(object|function|symbol)$/.test(typeof item);
+      if (typeof key === 'function') return key(item);
+
+      const isObject =
+        item !== null &&
+        (typeof item === 'object' || typeof item === 'function');
       if (isObject) {
-        itemKey =
-          key !== undefined
-            ? typeof key === 'function'
-              ? key(item)
-              : item[key]
-            : autoKeys.get(item);
-        if (key === undefined && itemKey === undefined) {
-          // auto memo only when no key option is defined.
+        if (key !== undefined) return item[key];
+        // auto memo only when no key option is defined.
+        let itemKey = autoKeys.get(item);
+        if (itemKey === undefined) {
           itemKey = Symbol();
           autoKeys.set(item, itemKey);
         }
-      } else itemKey = item?.toString ? `${item.toString()}.${i}` : i;
+        return itemKey;
+      }
 
-      return itemKey;
+      // A symbol is already unique, so it is its own key. It cannot go in
+      // autoKeys: registered symbols (Symbol.for) are not valid WeakMap keys.
+      if (typeof item === 'symbol') return item;
+
+      // The type is part of the key, so 1 and '1', or null and undefined, are
+      // never taken for the same item.
+      const type = item === null ? 'null' : typeof item;
+      return `${type}:${String(item)}:${i}`;
     };
 
     /** @param {unknown[]} nodes */
