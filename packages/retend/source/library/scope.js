@@ -308,7 +308,12 @@ class EffectNode {
   async activate() {
     if (this.#phase === EffectPhase.Deferred) {
       this.#phase = EffectPhase.Blocked;
-      this.#enableSubtree();
+      // Released, but only enabled once its parent is. An Await nested in a
+      // pending Await, or one that resolves before the root is activated
+      // (during hydration), stays blocked until its ancestor's activation
+      // enables the whole subtree.
+      const parent = this.#parent;
+      if (!parent || parent.#canActivate()) this.#enableSubtree();
     }
     if (!this.#canActivate()) return;
     this.#activateConnectedEffects();

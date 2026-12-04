@@ -628,6 +628,8 @@ describe('retend-web HMR and async content', () => {
         <LeafBoundary />
       </Await>
     ));
+    // Setup effects run only under an activated root, as after renderToDOM.
+    await runPendingSetupEffects();
     await hotReloadModule({ Leaf: NextLeaf }, { Leaf });
     gate.resolve();
     await timeout();
