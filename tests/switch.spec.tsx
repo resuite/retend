@@ -220,6 +220,31 @@ const runTests = () => {
     item.set({ type: 'Separator' });
     expect(getTextContent(result)).toBe('Separator');
   });
+
+  it('should ignore a promise that settles after a newer value', async () => {
+    const renderer = getActiveRenderer();
+    let resolveSlow!: (value: string) => void;
+    const slow = new Promise<string>((resolve) => {
+      resolveSlow = resolve;
+    });
+    const cell = Cell.source<Promise<string> | string>(slow);
+    const App = () => (
+      <div>
+        {Switch(cell, {
+          fresh: () => <span>fresh</span>,
+          stale: () => <span>stale</span>,
+        })}
+      </div>
+    );
+    const result = renderer.render(App) as NodeLike;
+
+    cell.set('fresh');
+    expect(getTextContent(result)).toBe('fresh');
+
+    resolveSlow('stale');
+    await slow;
+    expect(getTextContent(result)).toBe('fresh');
+  });
 };
 
 describe('Switch', () => {

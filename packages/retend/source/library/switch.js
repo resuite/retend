@@ -59,18 +59,27 @@ function createSwitch(value, cases, defaultCase, key) {
       snapshot.node.activate();
     };
 
+    // Only the latest value may render: a promise that settles after a newer
+    // value arrived would replace the live case with a stale one.
+    let version = 0;
+    /** @param {any} nextValue */
+    const onValue = (nextValue) => {
+      const current = ++version;
+      if (!(nextValue instanceof Promise)) return processValueChange(nextValue);
+      nextValue.then((resolved) => {
+        if (current === version) processValueChange(resolved);
+      });
+    };
+
     // It is important that the listener is registered first.
-    value.listen((nextValue) => {
-      if (nextValue instanceof Promise) nextValue.then(processValueChange);
-      else processValueChange(nextValue);
-    });
+    value.listen(onValue);
 
     const initialValue = value.get();
     const group = renderer.createGroup();
     const handle = renderer.createGroupHandle(group);
     snapshot.data = { handle };
     if (initialValue instanceof Promise) {
-      initialValue.then(processValueChange);
+      onValue(initialValue);
       return group;
     }
     const nodes = callback(initialValue);

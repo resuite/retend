@@ -168,10 +168,12 @@ export function For(list, fn, options) {
      * @param {V & {[Symbol.iterator]: () => Iterator<V>} | Promise<any>} listValue
      */
     const reactToListChanges = (listValue) => {
-      // A promise can settle after this For is gone; its result is dropped.
+      const current = ++version;
+      // A promise can settle after this For is gone, or after a newer list
+      // arrived; either way its result is dropped.
       if (listValue instanceof Promise) {
         listValue.then((resolved) => {
-          if (alive) processListChanges(resolved);
+          if (alive && current === version) processListChanges(resolved);
         });
       } else processListChanges(listValue);
     };
@@ -271,6 +273,7 @@ export function For(list, fn, options) {
     };
 
     let alive = true;
+    let version = 0;
     if (list instanceof AsyncCell) useAwait()?.waitUntil(list);
     list.listen(reactToListChanges);
 

@@ -187,10 +187,17 @@ function createTextNode(subchild, renderer) {
     /** @type { Types["Node"]} */
     let textNode;
     if (subchild instanceof AsyncCell) useAwait()?.waitUntil(subchild);
+    // Only the latest value may be written: a promise that settles after a
+    // newer value arrived is stale.
+    let version = 0;
     /** @param {any} nextValue */
     const nextTextUpdate = (nextValue) => {
-      if (nextValue instanceof Promise) nextValue.then(nextTextUpdate);
-      else renderer.updateText(String(nextValue), textNode);
+      const current = ++version;
+      if (nextValue instanceof Promise) {
+        nextValue.then((resolved) => {
+          if (current === version) nextTextUpdate(resolved);
+        });
+      } else renderer.updateText(String(nextValue), textNode);
     };
 
     const initialValue = subchild.get();
