@@ -126,4 +126,28 @@ describe('attachRouter()', () => {
     expect(router.getCurrentRoute().get().fullPath).toBe('/about');
     expect(currentUrl(window)).toBe('/');
   });
+
+  it('adds a browser history entry when a pushed navigation is redirected', async () => {
+    const { host: window } = getActiveRenderer() as DOMRenderer;
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'home', path: '/', component: () => 'Home' },
+        { path: '/old', redirect: '/about' },
+        { name: 'about', path: '/about', component: () => 'About' },
+      ]),
+    });
+    detach = attachRouter(router, window);
+    window.document.body.append(createRouterRoot(router));
+
+    await router.navigate('/');
+    await router.navigate('/old');
+    expect(currentUrl(window)).toBe('/about');
+
+    // `/` is still the entry before `/about`.
+    window.history.back();
+    await vi.waitFor(() => {
+      expect(currentUrl(window)).toBe('/');
+      expect(router.getCurrentRoute().get().fullPath).toBe('/');
+    });
+  });
 });

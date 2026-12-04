@@ -214,4 +214,40 @@ describe('Router Redirects', () => {
     expect(route.get().fullPath).toBe('/new#section');
     expect(route.get().hash).toBe('section');
   });
+
+  it('should keep the page before a redirect in history when navigating with a push', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { path: '/home', name: 'home', component: () => 'Home' },
+        { path: '/old', redirect: '/new' },
+        { path: '/new', name: 'new', component: () => 'New' },
+      ]),
+    });
+
+    await router.navigate('/home');
+    await router.navigate('/old');
+    expect(router.getCurrentRoute().get().fullPath).toBe('/new');
+
+    await router.back();
+    expect(router.getCurrentRoute().get().fullPath).toBe('/home');
+  });
+
+  it('should replace the current page when a replacement is redirected', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { path: '/home', name: 'home', component: () => 'Home' },
+        { path: '/about', name: 'about', component: () => 'About' },
+        { path: '/old', redirect: '/new' },
+        { path: '/new', name: 'new', component: () => 'New' },
+      ]),
+    });
+
+    await router.navigate('/home');
+    await router.navigate('/about');
+    await router.replace('/old');
+    expect(router.getCurrentRoute().get().fullPath).toBe('/new');
+
+    await router.back();
+    expect(router.getCurrentRoute().get().fullPath).toBe('/home');
+  });
 });

@@ -271,7 +271,15 @@ export class Router extends EventTarget {
     if (beforeEvent.defaultPrevented) return;
 
     const callback = async () => {
-      const wasLoaded = await this.#update(path, replace, transitionTypes);
+      // A sync adopts a URL the browser already shows, so a redirect from
+      // it replaces that entry.
+      const redirectReplace = Boolean(replace) || !navigate;
+      const wasLoaded = await this.#update(
+        path,
+        replace,
+        transitionTypes,
+        redirectReplace
+      );
       if (navigate && wasLoaded) {
         const event = new RouteLoadCompletedEvent({
           fullPath: this.#currentPath.get().fullPath,
@@ -404,9 +412,13 @@ export class Router extends EventTarget {
    * @param {string} path
    * @param {boolean | undefined} replace
    * @param {string[]} transitionTypes
+   * @param {boolean} [redirectReplace] Whether a redirect from this path
+   * replaces the current history entry. A redirect handles history the way
+   * the navigation that reached it would have: a pushed navigation redirects
+   * with a push, so the page it left stays in history.
    * @returns {Promise<boolean>} A promise that resolves to `true` if the route was loaded successfully, `false` otherwise.
    */
-  async #update(path, replace, transitionTypes) {
+  async #update(path, replace, transitionTypes, redirectReplace = false) {
     if (path === '#') return false;
 
     // Change Event
@@ -440,7 +452,7 @@ export class Router extends EventTarget {
         return false;
       }
       this.#redirectStackCount++;
-      await this.navigate(activeRedirect, { replace: true });
+      await this.navigate(activeRedirect, { replace: redirectReplace });
       return false;
     }
     this.#redirectStackCount = 0;
@@ -459,7 +471,9 @@ export class Router extends EventTarget {
       currentPath
     );
     if (finalPath !== path) {
-      if (finalPath !== undefined) await this.navigate(finalPath, { replace });
+      if (finalPath !== undefined) {
+        await this.navigate(finalPath, { replace: redirectReplace });
+      }
       return false;
     }
     if (result.subTree === null) {
