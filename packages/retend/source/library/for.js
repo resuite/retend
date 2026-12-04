@@ -181,8 +181,15 @@ export function For(list, fn, options) {
      * @param {boolean} [initial]
      */
     const processListChanges = (listValue, initial = false) => {
-      const newList =
-        typeof listValue?.[Symbol.iterator] === 'function' ? listValue : [];
+      // The list is walked here and again by the renderer's reconcile, so a
+      // single-pass iterable (Map.values(), a generator) is read into an array
+      // first.
+      /** @type {unknown[]} */
+      const newList = Array.isArray(listValue)
+        ? listValue
+        : typeof listValue?.[Symbol.iterator] === 'function'
+          ? Array.from(listValue)
+          : [];
       /** @type {typeof cacheFromLastRun} */
       const newCache = new Map();
       const effectNodesToActivate = [];

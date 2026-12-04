@@ -68,6 +68,43 @@ const runTests = () => {
     expect(getTextContent(result)).toBe('DEF');
   });
 
+  it('should update when given lists that can only be read once', () => {
+    const items = Cell.source<Iterable<string>>(
+      new Map([
+        [1, 'a'],
+        [2, 'b'],
+      ]).values()
+    );
+
+    const App = () => (
+      <div>
+        {For(items, (item) => (
+          <span>{item}</span>
+        ))}
+      </div>
+    );
+    const result = render(App);
+    expect(getTextContent(result)).toBe('ab');
+
+    items.set(
+      new Map([
+        [3, 'c'],
+        [4, 'd'],
+      ]).values()
+    );
+    expect(getTextContent(result)).toBe('cd');
+
+    items.set(new Set(['e', 'f']).values());
+    expect(getTextContent(result)).toBe('ef');
+
+    function* letters() {
+      yield 'g';
+      yield 'h';
+    }
+    items.set(letters());
+    expect(getTextContent(result)).toBe('gh');
+  });
+
   it('should provide correct indices', () => {
     const items = ['First', 'Second', 'Third'];
     const indices: number[] = [];
