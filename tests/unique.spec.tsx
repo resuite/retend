@@ -160,6 +160,12 @@ describe('Unique', () => {
 
         show.set(true);
         await runPendingSetupEffects();
+        // onEnd needs a few animation frames, which a busy headless browser
+        // can be slow to produce, so wait for it instead of a fixed time.
+        await vi.waitFor(() => expect(onEnd).toHaveBeenCalledTimes(1), {
+          timeout: 2000,
+        });
+        // Still exactly once each after a moment longer.
         await timeout(50);
 
         expect(onStart).toHaveBeenCalledTimes(1);
