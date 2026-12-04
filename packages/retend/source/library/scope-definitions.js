@@ -9,6 +9,12 @@
  * file, its name, and its position among same-named scopes created in that
  * file during one evaluation.
  *
+ * A definition site that creates a new scope in a later tick is either a
+ * module re-evaluated by a hot update or code calling `createScope`
+ * dynamically (inside a function or a component). Only the first may share
+ * the earlier scope's family, and only a hot update tells them apart, so
+ * links found by definition site wait until an update is applied.
+ *
  * This module has no imports. `createScope` runs while `scope.js` is still
  * being evaluated inside an import cycle, so the state it uses must already
  * exist by then.
@@ -23,6 +29,12 @@ let linkedScopes = 0;
 const scopesByDefinition = new Map();
 /** @type {Map<string, number> | null} */
 let definitionsThisTick = null;
+/**
+ * For each definition redefined since the last hot update, the scope it held
+ * at that update: the one that will be linked to the newest definition.
+ * @type {Map<string, Scope>}
+ */
+const pendingLinks = new Map();
 
 /**
  * Production builds replace `process.env.NODE_ENV`, so definition tracking
@@ -107,5 +119,19 @@ export function trackScopeDefinition(scope, name) {
   const definition = `${site}\n${ordinal}`;
   const previous = scopesByDefinition.get(definition);
   scopesByDefinition.set(definition, scope);
-  if (previous) linkScopes(previous, scope);
+  if (previous && !pendingLinks.has(definition)) {
+    pendingLinks.set(definition, previous);
+  }
+}
+
+/**
+ * Links every scope redefined since the last hot update to the scope it
+ * replaces. Called when a hot update is applied.
+ */
+export function commitPendingScopeLinks() {
+  for (const [definition, previous] of pendingLinks) {
+    const next = scopesByDefinition.get(definition);
+    if (next) linkScopes(previous, next);
+  }
+  pendingLinks.clear();
 }

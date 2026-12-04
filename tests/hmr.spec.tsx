@@ -423,11 +423,14 @@ describe('retend-web HMR and scope definitions', () => {
   it('links a module-private scope recreated at the same definition', async () => {
     const { document, mount } = setupDom();
     // Stands in for a module evaluated again by a hot update: the same
-    // definition, run in a later tick.
+    // definition, run in a later tick, followed by the update being applied.
+    // (The same definition run again without an update is a dynamic
+    // createScope call, which stays a separate scope.)
     const definePrivateTheme = () => createScope<string>('PrivateTheme');
     const ThemeV1 = definePrivateTheme();
     await timeout();
     const ThemeV2 = definePrivateTheme();
+    await hotReloadModule({ version: 2 }, { version: 1 });
     function Consumer() {
       return <span>{useScopeContext(ThemeV2)}</span>;
     }

@@ -92,6 +92,10 @@ function applyHotUpdate(modules, options = {}) {
     }
   }
 
+  // Scopes recreated by re-evaluating their modules join the family of the
+  // scopes they replace before anything re-renders.
+  __HMR_SYMBOLS.commitScopeLinks();
+
   // Every replacement is recorded, and every invalidator handed to its new
   // component, before anything re-renders. A parent that renders a replaced
   // child then picks up the child's new version and shares its invalidator,
