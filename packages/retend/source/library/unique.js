@@ -324,7 +324,7 @@ export function createUnique(renderFn) {
               return;
             if (pendingAwait && !pendingAwait.done) {
               instances.delete(key);
-              state.node.dispose();
+              state.node.destroy();
               return;
             }
             const Provider = UniqueScope.Provider;
@@ -439,7 +439,9 @@ export function createUnique(renderFn) {
 
     /** @param {UniqueCtx} ended */
     const endJourney = (ended) => {
-      ended.state.node.dispose();
+      // The instance is gone for good: detach its node from the location that
+      // first created it, instead of leaving it there to be reused.
+      ended.state.node.destroy();
       restore(ended, renderer, null);
       if (instances.get(key) === ended) instances.delete(key);
     };

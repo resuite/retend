@@ -238,7 +238,8 @@ export function For(list, fn, options) {
       } else {
         for (const [itemKey, { snapshot }] of cacheFromLastRun) {
           if (newCache.has(itemKey)) continue;
-          snapshot.node.dispose();
+          // A removed item's node is never rendered into again.
+          snapshot.node.destroy();
         }
         if (fragmentCtx) {
           const logicalNodes = [];
