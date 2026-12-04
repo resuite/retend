@@ -161,6 +161,42 @@ export function For(list, fn, options) {
       return `${type}:${String(item)}:${i}`;
     };
 
+    /**
+     * Keys given to every item after the first that shares a key, so each
+     * occurrence owns its own nodes. Kept between runs so a duplicate keeps
+     * its nodes while it stays in the list.
+     * @type {Map<unknown, symbol[]>}
+     */
+    let duplicateKeys = new Map();
+
+    /** @param {unknown[]} items */
+    const keyItems = (items) => {
+      /** @type {unknown[]} */
+      const keys = [];
+      /** @type {Map<unknown, number>} */
+      const occurrences = new Map();
+      /** @type {Map<unknown, symbol[]>} */
+      const nextDuplicateKeys = new Map();
+      for (let i = 0; i < items.length; i++) {
+        const itemKey = retrieveOrSetItemKey(items[i], i);
+        const occurrence = occurrences.get(itemKey) ?? 0;
+        occurrences.set(itemKey, occurrence + 1);
+        if (occurrence === 0) {
+          keys[i] = itemKey;
+          continue;
+        }
+        let derived = nextDuplicateKeys.get(itemKey);
+        if (!derived) {
+          derived = duplicateKeys.get(itemKey) ?? [];
+          nextDuplicateKeys.set(itemKey, derived);
+        }
+        derived[occurrence - 1] ??= Symbol();
+        keys[i] = derived[occurrence - 1];
+      }
+      duplicateKeys = nextDuplicateKeys;
+      return keys;
+    };
+
     /** @param {unknown[]} nodes */
     const trackNodes = (nodes) => {
       for (const node of nodes) {
@@ -199,6 +235,7 @@ export function For(list, fn, options) {
         : typeof listValue?.[Symbol.iterator] === 'function'
           ? Array.from(listValue)
           : [];
+      const keys = keyItems(newList);
       /** @type {typeof cacheFromLastRun} */
       const newCache = new Map();
       const effectNodesToActivate = [];
@@ -210,7 +247,7 @@ export function For(list, fn, options) {
       let index = 0;
       let lastItemLastNode = null;
       for (const item of newList) {
-        const itemKey = retrieveOrSetItemKey(item, index);
+        const itemKey = keys[index];
         let result = cacheFromLastRun.get(itemKey);
         if (result === undefined) {
           const itemIndex = Cell.source(index);
@@ -268,7 +305,9 @@ export function For(list, fn, options) {
           cacheFromLastRun,
           onBeforeNodeRemove,
           onBeforeNodesMove,
-          retrieveOrSetItemKey,
+          // The keys computed above, duplicates included, so the renderer
+          // looks every item up under the same key.
+          retrieveOrSetItemKey: (_item, i) => keys[i],
           newCache,
           newList,
           nodeLookAhead,

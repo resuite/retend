@@ -587,6 +587,77 @@ const runTests = () => {
     expect(getTextContent(result)).toBe('string:1 undefined:undefined ');
   });
 
+  it('should remove every element of a repeated item when the list is cleared', () => {
+    const a = { name: 'A' };
+    const items = Cell.source([a, a]);
+
+    const App = () => (
+      <div>
+        {For(items, (item) => (
+          <span>{item.name}</span>
+        ))}
+      </div>
+    );
+    const result = render(App);
+    expect(getTextContent(result)).toBe('AA');
+
+    items.set([]);
+    expect(getTextContent(result)).toBe('');
+  });
+
+  it('should keep the elements of a repeated item across updates', () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const { host: window } = renderer;
+    const a = { name: 'A' };
+    const b = { name: 'B' };
+    const items = Cell.source([a, a]);
+    let calls = 0;
+
+    const App = () => (
+      <div>
+        {For(items, (item) => {
+          calls++;
+          return <span>{item.name}</span>;
+        })}
+      </div>
+    );
+    const result = renderer.render(App) as HTMLElement & VElement;
+    window.document.body.append(result as unknown as Node & VNode);
+    const before = Array.from(result.querySelectorAll('span'));
+
+    items.set([a, a, b]);
+
+    const after = Array.from(result.querySelectorAll('span'));
+    expect(getTextContent(result)).toBe('AAB');
+    expect(calls).toBe(3);
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBe(before[1]);
+  });
+
+  it('should render and clear items whose key function returns the same key', () => {
+    const items = Cell.source([
+      { id: 1, name: 'X' },
+      { id: 1, name: 'Y' },
+    ]);
+
+    const App = () => (
+      <div>
+        {For(
+          items,
+          (item) => (
+            <span>{item.name}</span>
+          ),
+          { key: (item) => item.id }
+        )}
+      </div>
+    );
+    const result = render(App);
+    expect(getTextContent(result)).toBe('XY');
+
+    items.set([]);
+    expect(getTextContent(result)).toBe('');
+  });
+
   it('should handle function key that returns null/undefined', () => {
     const items = Cell.source([
       { id: 1, name: 'Item1' },
