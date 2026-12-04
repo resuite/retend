@@ -12,7 +12,7 @@
  */
 
 export function resetGlobalContext() {
-  globalThis.__RETEND_GLOBAL_CONTEXT__ = {};
+  globalThis.__RETEND_GLOBAL_CONTEXT__ = { globalData: new Map() };
 }
 
 /**
