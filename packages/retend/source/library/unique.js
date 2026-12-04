@@ -344,9 +344,15 @@ export function createUnique(renderFn) {
             renderer.write(currentHandle, logicalNodes);
             newInstance.render = undefined;
           };
-          if (pendingAwait && !pendingAwait.done)
+          if (pendingAwait && !pendingAwait.done) {
+            // The location holds nothing until the boundary settles.
+            // Correlating it now keeps an enclosing fragment ref from
+            // exposing the group itself.
+            const [currentHandle, currentGroup] =
+              newInstance.journey[newInstance.journey.length - 1];
+            correlate(currentGroup, [], renderer, currentHandle);
             pendingAwait.finished.then(commit);
-          else commit();
+          } else commit();
         },
         isStable: false,
         retainedNodes: null,
@@ -420,6 +426,8 @@ export function createUnique(renderFn) {
         instance.pendingAwait = awaitCtx;
         instance.render();
       } else if (awaitCtx && !awaitCtx.done) {
+        // See render(): the location stays empty until its boundary settles.
+        correlate(group, [], renderer, handle);
         const waiting = instance;
         waiting.pendingMoves++;
         awaitCtx.finished.then(() => {

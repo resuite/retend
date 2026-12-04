@@ -336,6 +336,9 @@ export function For(list, fn, options) {
 
     if (initialList instanceof Promise) {
       reactToListChanges(initialList);
+      // Nothing is rendered until the promise settles. Correlating the empty
+      // group keeps an enclosing fragment ref from exposing the group itself.
+      fragmentCtx?.correlate(group, [], handle);
       return group;
     }
 

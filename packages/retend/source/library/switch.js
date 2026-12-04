@@ -92,6 +92,9 @@ function createSwitch(value, cases, defaultCase, key) {
     snapshot.data = { handle };
     if (initialValue instanceof Promise) {
       onValue(initialValue);
+      // Nothing is rendered until the promise settles. Correlating the empty
+      // group keeps an enclosing fragment ref from exposing the group itself.
+      fragmentCtx?.correlate(group, [], handle);
       return group;
     }
     const nodes = callback(initialValue);

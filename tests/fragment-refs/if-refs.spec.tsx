@@ -3,7 +3,13 @@ import type { JSX } from 'retend/jsx-runtime';
 import { Cell, For, Fragment, If, Switch, getActiveRenderer } from 'retend';
 import { describe, expect, it } from 'vitest';
 
-import { browserSetup, textOf, vDomSetup, type NodeLike } from '../setup.tsx';
+import {
+  browserSetup,
+  textOf,
+  timeout,
+  vDomSetup,
+  type NodeLike,
+} from '../setup.tsx';
 
 const runTests = () => {
   it('should expose the rendered branch of a reactive If (truthy)', () => {
@@ -731,6 +737,34 @@ const runTests = () => {
 
     condition.set(true);
     expect(textOf(ref.get()![0] as NodeLike)).toBe('yes');
+  });
+  it('should not expose the group of an async If while it is pending', async () => {
+    const renderer = getActiveRenderer();
+    const ref = Cell.source<HTMLElement[] | null>(null);
+    let resolve!: (value: boolean) => void;
+    const ready = Cell.derivedAsync(
+      () =>
+        new Promise<boolean>((done) => {
+          resolve = done;
+        })
+    );
+
+    const App = () => (
+      <Fragment ref={ref}>
+        {If(ready, () => (
+          <span>ready</span>
+        ))}
+      </Fragment>
+    );
+
+    renderer.render(<App />);
+    expect(ref.get()).toEqual([]);
+
+    resolve(true);
+    await timeout(10);
+    expect(ref.get()!.map((node) => textOf(node as NodeLike))).toEqual([
+      'ready',
+    ]);
   });
 };
 

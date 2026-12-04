@@ -3,7 +3,13 @@ import type { JSX } from 'retend/jsx-runtime';
 import { Cell, Fragment, Switch, getActiveRenderer } from 'retend';
 import { describe, expect, it } from 'vitest';
 
-import { browserSetup, textOf, vDomSetup, type NodeLike } from '../setup.tsx';
+import {
+  browserSetup,
+  textOf,
+  timeout,
+  vDomSetup,
+  type NodeLike,
+} from '../setup.tsx';
 
 const runTests = () => {
   it('should expose the selected case of a reactive Switch', () => {
@@ -216,6 +222,30 @@ const runTests = () => {
 
     value.set('a');
     expect(textOf(ref.get()![0] as NodeLike)).toBe('A');
+  });
+  it('should not expose the group of an async Switch while it is pending', async () => {
+    const renderer = getActiveRenderer();
+    const ref = Cell.source<HTMLElement[] | null>(null);
+    let resolve!: (value: 'a') => void;
+    const value = Cell.derivedAsync(
+      () =>
+        new Promise<'a'>((done) => {
+          resolve = done;
+        })
+    );
+
+    const App = () => (
+      <Fragment ref={ref}>
+        {Switch(value, { a: () => <span>A</span> })}
+      </Fragment>
+    );
+
+    renderer.render(<App />);
+    expect(ref.get()).toEqual([]);
+
+    resolve('a');
+    await timeout(10);
+    expect(ref.get()!.map((node) => textOf(node as NodeLike))).toEqual(['A']);
   });
 };
 
