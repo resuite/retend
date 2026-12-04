@@ -276,6 +276,10 @@ class EffectNode {
 
   async #runSetupFns() {
     if (this.#phase !== EffectPhase.Eligible) return;
+    // The node leaves Eligible before its first effect runs. An effect can
+    // mount children that activate themselves; neither a re-entrant call nor
+    // the loop over children below may run their effects a second time.
+    this.#phase = EffectPhase.Active;
     const epoch = this.#epoch;
     for (const effect of this.#setupFns) {
       /** @type {EffectResult} */
@@ -294,7 +298,6 @@ class EffectNode {
       }
       if (typeof cleanup === 'function') this.#disposeFns.push(cleanup);
     }
-    this.#phase = EffectPhase.Active;
     await Promise.all(
       this.#children
         .filter((child) => child.#phase === EffectPhase.Eligible)
