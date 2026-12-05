@@ -283,12 +283,15 @@ export class DOMRenderer {
     }
 
     try {
+      // Components hydrated from server HTML have no hot-reload boundary:
+      // the server does not render one, so there would be none to claim.
+      const hydratingHere = Boolean(this.#hydration?.frame);
       // @ts-expect-error: Vite types are not ingrained
-      if (import.meta.env?.DEV) {
+      if (import.meta.env?.DEV && !hydratingHere) {
         return withHMRBoundaries(tagname, props, fileData, this);
       }
       // @ts-expect-error: Rspack types are not ingrained
-      if (import.meta.webpackHot) {
+      if (import.meta.webpackHot && !hydratingHere) {
         return withHMRBoundaries(tagname, props, fileData, this);
       }
       const nodes = createNodesFromTemplate(tagname(...props), this);
