@@ -338,7 +338,13 @@ starts.
   halfway, no item jumps. Under very fast repeated changes (the playground's
   Rapid fire), a few items still jump a short way at each change; before,
   every item did.
-- Commit: `ccc842db`.
+- Holding a moved item first left it stuck out of place under fast repeated
+  changes: a finishing older move cleared the place it was saved at, so its
+  hold was never let go. Each saved place is now used once and the hold is
+  always let go. Its test runs three rounds of quick changes, since whether
+  an item is left behind depends on how the changes overlap; on the old code
+  it failed in three runs out of four.
+- Commits: `ccc842db`, `17ee2553`.
 
 ### Setup-based hooks and server rendering
 
