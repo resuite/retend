@@ -39,8 +39,17 @@ export const retend = () => {
        */
       transform(code, id) {
         if (command === 'build' || id.includes('node_modules')) return null;
+        // Ids can carry a query (`App.tsx?v=1`); the file type is before it.
+        // Imports as text, a URL or a worker are not component modules.
+        const [path, query = ''] = id.split('?');
+        if (
+          /(?:^|&)(?:raw|url|inline|worker|sharedworker)(?:[&=]|$)/.test(query)
+        )
+          return null;
         const isJsx =
-          id.endsWith('.jsx') || id.endsWith('.tsx') || id.endsWith('.mdx');
+          path.endsWith('.jsx') ||
+          path.endsWith('.tsx') ||
+          path.endsWith('.mdx');
         if (!isJsx) return null;
 
         return {
