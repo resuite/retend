@@ -130,7 +130,7 @@ export function reconcile(segment, options, renderer) {
             const fullNodeSet = (blocking.nodes = currentItemNodes(
               blocking.nodes
             ));
-            onBeforeNodesMove?.(nodes);
+            onBeforeNodesMove?.(fullNodeSet);
             lastItemLastNode.after(...fullNodeSet);
           }
 

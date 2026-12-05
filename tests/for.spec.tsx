@@ -189,6 +189,35 @@ const runTests = () => {
     expect(movedNodes[0].length).toBe(1);
   });
 
+  it('should give onBeforeNodesMove the nodes of the item that actually moves', () => {
+    const a = { id: 'A' };
+    const b = { id: 'B' };
+    const c = { id: 'C' };
+    const items = Cell.source([a, b, c]);
+    const moved: string[][] = [];
+    const App = () => (
+      <ul>
+        {For(
+          items,
+          (item) => (
+            <li>{item.id}</li>
+          ),
+          {
+            key: 'id',
+            onBeforeNodesMove: (nodes) => {
+              moved.push(nodes.map((node) => getTextContent(node as Node)));
+            },
+          }
+        )}
+      </ul>
+    );
+    render(App);
+
+    // A is moved once, from the front to the end; B and C stay in place.
+    items.set([b, c, a]);
+    expect(moved).toEqual([['A']]);
+  });
+
   it('should maintain element identity when items are reordered', () => {
     const renderer = getActiveRenderer() as DOMRenderer;
     const { host: window } = renderer;
