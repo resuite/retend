@@ -895,12 +895,18 @@ export function RouterProvider(props) {
 export function Outlet() {
   const routerData = useScopeContext(RouterScope);
   const { depth, internalState } = routerData;
+  // The level is rendered again when its path or its component changes: two
+  // sibling layouts can share a path. A level with the same path and
+  // component is equal to the last one, so the cell does not notify and the
+  // rendered level stays.
   const currentLevel = Cell.derived(() => {
-    return internalState.routeChain.get()[depth];
+    const level = internalState.routeChain.get()[depth];
+    if (!level?.path) return null;
+    return { path: level.path, component: level.component };
   });
-  const path = Cell.derived(() => currentLevel.get()?.path);
-  const OutletContent = () => {
-    const RenderFn = currentLevel.get().component;
+  /** @param {RouteLevel} level */
+  const OutletContent = (level) => {
+    const RenderFn = level.component;
     return RouterScope.Provider({
       value: { ...routerData, depth: routerData.depth + 1 },
       children: h(RenderFn, { metadata: internalState.metadata }),
@@ -908,7 +914,7 @@ export function Outlet() {
   };
   Object.defineProperty(OutletContent, 'name', { value: 'Outlet.Content' });
 
-  return If(path, OutletContent);
+  return If(currentLevel, OutletContent);
 }
 
 /**

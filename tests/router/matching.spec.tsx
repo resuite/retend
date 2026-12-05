@@ -2,6 +2,7 @@ import type { DOMRenderer } from 'retend-web';
 
 import { createUnique, getActiveRenderer } from 'retend';
 import {
+  Outlet,
   Router,
   createRouterRoot,
   defineRoutes,
@@ -580,5 +581,73 @@ describe('Router Matching', () => {
     route = router.getCurrentRoute().get();
     expect(route.name).toBe('not-found');
     expect(route.fullPath).toBe('/missing/page?from=home');
+  });
+
+  it('should switch layouts between sibling routes that share a path', async () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const { host: window } = renderer;
+    const AuthLayout = () => (
+      <div>
+        Auth: <Outlet />
+      </div>
+    );
+    const MainLayout = () => (
+      <div>
+        Main: <Outlet />
+      </div>
+    );
+    const router = new Router({
+      routes: defineRoutes([
+        {
+          path: '/',
+          component: AuthLayout,
+          children: [{ path: 'login', component: () => 'Login' }],
+        },
+        {
+          path: '/',
+          component: MainLayout,
+          children: [{ path: 'dashboard', component: () => 'Dashboard' }],
+        },
+      ]),
+    });
+    window.document.body.append(createRouterRoot(router));
+
+    await router.navigate('/login');
+    expect(getTextContent(window.document.body)).toBe('Auth: Login');
+
+    await router.navigate('/dashboard');
+    expect(getTextContent(window.document.body)).toBe('Main: Dashboard');
+  });
+
+  it('should keep the rendered layout when only its child route changes', async () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const { host: window } = renderer;
+    let layoutRenders = 0;
+    const Layout = () => {
+      layoutRenders++;
+      return (
+        <div>
+          Layout: <Outlet />
+        </div>
+      );
+    };
+    const router = new Router({
+      routes: defineRoutes([
+        {
+          path: '/',
+          component: Layout,
+          children: [
+            { path: 'one', component: () => 'One' },
+            { path: 'two', component: () => 'Two' },
+          ],
+        },
+      ]),
+    });
+    window.document.body.append(createRouterRoot(router));
+
+    await router.navigate('/one');
+    await router.navigate('/two');
+    expect(getTextContent(window.document.body)).toBe('Layout: Two');
+    expect(layoutRenders).toBe(1);
   });
 });
