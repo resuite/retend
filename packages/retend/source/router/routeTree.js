@@ -1,6 +1,8 @@
 /** @import { JSX } from '../jsx-runtime/types.ts' */
 /** @import { Lazy } from "./lazy.js"; */
 
+import { safeDecode } from './utils.js';
+
 /**
  * @typedef MetadataOptions
  * @property {Map<string, string>} params
@@ -509,8 +511,13 @@ export class RouteTree {
         continue;
       }
 
-      // Mismatch in pathname: bail.
-      if (rootSegment !== pathSegment) {
+      // Mismatch in pathname: bail. The requested path is percent-encoded
+      // (`/caf%C3%A9`), while a route can be written with any characters
+      // (`/café`).
+      if (
+        rootSegment !== pathSegment &&
+        rootSegment !== safeDecode(pathSegment)
+      ) {
         return fail();
       }
 

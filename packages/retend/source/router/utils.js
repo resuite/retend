@@ -91,7 +91,7 @@ function decodeSegments(pathname) {
  * Decodes a URI component, leaving it as it is when it is malformed.
  * @param {string} value
  */
-function safeDecode(value) {
+export function safeDecode(value) {
   try {
     return decodeURIComponent(value);
   } catch {

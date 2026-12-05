@@ -679,4 +679,19 @@ describe('Router Matching', () => {
     expect(route.fullPath).toBe('/guide#part.html');
     expect(route.hash).toBe('part.html');
   });
+
+  it('should match static routes with non-ASCII characters', async () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const { host: window } = renderer;
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'cafe', path: '/café', component: () => 'Café' },
+      ]),
+    });
+    window.document.body.append(createRouterRoot(router));
+
+    await router.navigate('/café');
+    expect(router.getCurrentRoute().get().path).toBe('/café');
+    expect(getTextContent(window.document.body)).toBe('Café');
+  });
 });
