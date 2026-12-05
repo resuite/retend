@@ -110,6 +110,25 @@ importers:
         specifier: ^6.2.1
         version: 6.4.1(@types/node@26.6.2)(jiti@2.6.1)(lightningcss@1.33.0)(tsx@4.21.0)
 
+  experiments/fluid-list-playground:
+    dependencies:
+      retend:
+        specifier: workspace:*
+        version: link:../../packages/retend
+      retend-utils:
+        specifier: workspace:*
+        version: link:../../packages/retend-utils
+      retend-web:
+        specifier: workspace:*
+        version: link:../../packages/retend-web
+    devDependencies:
+      typescript:
+        specifier: ^5.5.2
+        version: 5.9.3
+      vite:
+        specifier: ^6.2.1
+        version: 6.4.1(@types/node@26.6.2)(jiti@2.6.1)(lightningcss@1.33.0)(tsx@4.21.0)
+
   experiments/retend-canvas-2d:
     dependencies:
       '@chenglou/pretext':
