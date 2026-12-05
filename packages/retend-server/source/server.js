@@ -13,6 +13,7 @@ import { promises as fs } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { addMetaListener } from './meta.js';
+import { redirectPages } from './redirect-pages.js';
 import { renderToString } from './render-to-string.js';
 
 export class OutputArtifact {}
@@ -175,13 +176,13 @@ async function renderPath(options) {
         new RedirectOutputArtifact('_redirects', `${redirectEntry}\n`)
       );
 
-      outputs.push(
-        new HtmlOutputArtifact(
-          htmlFileName(path),
-          redirectWindow,
-          () => redirectContent
-        )
+      const redirectPage = new HtmlOutputArtifact(
+        htmlFileName(path),
+        redirectWindow,
+        () => redirectContent
       );
+      redirectPages.add(redirectPage);
+      outputs.push(redirectPage);
     }
   );
 

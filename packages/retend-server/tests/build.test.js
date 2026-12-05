@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import * as retendModule from 'retend';
 import { getGlobalContext, setGlobalContext } from 'retend/context';
 import * as retendRouterModule from 'retend/router';
+import { build } from 'vite';
 
+import { retendSSG } from '../source/plugin.js';
 import { HtmlOutputArtifact, buildPath } from '../source/server.js';
 import * as vdomModule from '../source/v-dom/index.js';
 
+const testsDir = fileURLToPath(new URL('.', import.meta.url));
 const htmlShell =
   '<!DOCTYPE html><html><head><title></title></head><body><div id="app"></div></body></html>';
 
@@ -98,4 +104,83 @@ test('a shell that starts with a doctype but is not a whole document builds clea
   const html = htmlFiles(outputs)[0].stringify();
   assert.doesNotMatch(html, /\[object Object\]/);
   assert.match(html, /Home/);
+});
+
+/**
+ * Runs a Vite build of a small app with the static build plugin, in a folder
+ * inside this package so its imports resolve.
+ *
+ * @param {string[]} pages
+ * @param {string} routes Source of the routes array.
+ */
+async function buildSite(pages, routes) {
+  const root = await mkdtemp(path.join(testsDir, '.site-'));
+  try {
+    await writeFile(
+      path.join(root, 'index.html'),
+      '<!DOCTYPE html><html><head><title></title></head><body><div id="app"></div><script type="module" src="./main.js"></script></body></html>'
+    );
+    await writeFile(path.join(root, 'main.js'), 'export {};\n');
+    await writeFile(
+      path.join(root, 'router.js'),
+      `import { Router } from 'retend/router';\nexport function createRouter() {\n  return new Router({ routes: ${routes} });\n}\n`
+    );
+    /** @type {string[]} */
+    const warnings = [];
+    const output = await build({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [
+        retendSSG({
+          pages,
+          routerModulePath: path.join(root, 'router.js'),
+          // Retend is linked into this workspace, so the build loads it
+          // through Vite too, as one copy.
+          inlineEnvironmentImports: true,
+        }),
+      ],
+      build: {
+        write: false,
+        rollupOptions: {
+          onwarn: (warning) => {
+            warnings.push(warning.message);
+          },
+        },
+      },
+    });
+    const bundle = Array.isArray(output) ? output[0] : output;
+    return { files: bundle.output.map((file) => file.fileName), warnings };
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test('a page built by two paths is emitted once', async () => {
+  const { files, warnings } = await buildSite(
+    ['/', '/a', '/b'],
+    `[
+      { path: '/', component: () => 'Home' },
+      { path: '/a', redirect: '/b' },
+      { path: '/b', component: () => 'B' },
+    ]`
+  );
+
+  assert.ok(files.includes('b.html'));
+  assert.ok(files.includes('a.html'));
+  assert.deepEqual(
+    warnings.filter((message) => message.includes('b.html')),
+    []
+  );
+});
+
+test('a failed static build puts the global context back', async () => {
+  const before = getGlobalContext();
+  await assert.rejects(
+    buildSite(
+      ['/'],
+      `[{ path: '/', component: () => { throw new Error('The page failed.'); } }]`
+    )
+  );
+  assert.equal(getGlobalContext(), before);
 });
