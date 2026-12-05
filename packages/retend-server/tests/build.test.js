@@ -88,3 +88,14 @@ test('a redirect target with a query is built into its own file and linked with 
   assert.match(html, /url=\/target\.html\?a=1&amp;b=2"/);
   assert.match(html, /href="\/target\.html\?a=1&amp;b=2"/);
 });
+
+test('a shell that starts with a doctype but is not a whole document builds clean HTML', async () => {
+  const outputs = await buildRoutes(
+    '/',
+    [{ path: '/', component: () => 'Home' }],
+    '<!DOCTYPE html><div id="app"></div>'
+  );
+  const html = htmlFiles(outputs)[0].stringify();
+  assert.doesNotMatch(html, /\[object Object\]/);
+  assert.match(html, /Home/);
+});

@@ -235,7 +235,9 @@ function createVNodeFromParsedNode(node, window) {
     return document.createTextNode(node.data);
   }
   if (node instanceof Comment) return document.createComment(node.data);
-  return window.document.createMarkupNode(String(node));
+  // What is left is the doctype, which is written again in front of every
+  // page.
+  return null;
 }
 
 /**
