@@ -166,6 +166,7 @@ export class Router extends EventTarget {
       query: new URLSearchParams(),
       fullPath: '',
       params: new Map(),
+      metadata: new Map(),
       hash: null,
     });
     this.#currentPath = Cell.source(initialPath);
