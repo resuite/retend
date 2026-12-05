@@ -18,6 +18,7 @@ import {
 
 import * as Ops from './dom-ops.js';
 import { withHMRBoundaries } from './plugins/hmr.js';
+import { restoreSelectValue } from './utils.js';
 
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
@@ -192,6 +193,7 @@ export class DOMRenderer {
     }
 
     const result = Ops.write(segment, nodes);
+    restoreSelectValue(segment[0].parentNode);
     if (state?.fragment) {
       hydrationData(state.fragment).children = [
         segment[0],
@@ -229,6 +231,7 @@ export class DOMRenderer {
     }
 
     const result = Ops.reconcile(segment, options, this);
+    restoreSelectValue(segment[0].parentNode);
     if (state?.fragment) {
       hydrationData(state.fragment).children =
         this.#getHandleRangeNodes(segment);
@@ -344,6 +347,7 @@ export class DOMRenderer {
       return this.#appendDuringHydration(parentNode, childNode);
 
     parentNode.append(...[childNode].flat().filter(Boolean));
+    restoreSelectValue(parentNode);
     return parentNode;
   }
 

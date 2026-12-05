@@ -673,4 +673,35 @@ export function setAttribute(
   } else {
     element.setAttribute(attributeName, value);
   }
+
+  // Once the user edits a field, its attribute no longer sets what it shows;
+  // the property does. The attribute is still set above, for server output.
+  if (key === 'value' && 'value' in element) {
+    const nextValue = isSomewhatFalsy(value) ? '' : String(value);
+    // Writing the same value again would move the caret to the end.
+    if (element.value !== nextValue) element.value = nextValue;
+    // A select can only take a value its options have; it is applied again
+    // once they are added.
+    if (element.localName === 'select') {
+      /** @type {any} */ (element).__selectValue = nextValue;
+    }
+  } else if (key === 'checked' && 'checked' in element) {
+    element.checked = !isSomewhatFalsy(value);
+  }
+}
+
+/**
+ * Applies the `value` a select was given once its options are in place.
+ * @param {any} element
+ */
+export function restoreSelectValue(element) {
+  const select =
+    element?.localName === 'optgroup' ? element.parentNode : element;
+  if (
+    select?.localName === 'select' &&
+    select.__selectValue !== undefined &&
+    select.value !== select.__selectValue
+  ) {
+    select.value = select.__selectValue;
+  }
 }

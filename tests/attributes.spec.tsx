@@ -85,6 +85,68 @@ describe('Attributes', () => {
     browserSetup();
     runTests();
 
+    it('should show a reactive value after the user has typed in the field', () => {
+      const text = Cell.source('hello');
+      const input = render(<input value={text} />) as HTMLInputElement;
+
+      // The user types, so the attribute no longer sets what is shown.
+      input.value = 'typed';
+      text.set('');
+      expect(input.value).toBe('');
+      text.set('again');
+      expect(input.value).toBe('again');
+    });
+
+    it('should keep what the user typed until the value changes', () => {
+      const text = Cell.source('hello');
+      const label = Cell.source('a');
+      const input = render(
+        <input value={text} aria-label={label} />
+      ) as HTMLInputElement;
+
+      input.value = 'typed';
+      label.set('b');
+      expect(input.value).toBe('typed');
+    });
+
+    it('should check and uncheck a box after the user has clicked it', () => {
+      const checked = Cell.source(false);
+      const box = render(
+        <input type="checkbox" checked={checked} />
+      ) as HTMLInputElement;
+
+      box.click();
+      expect(box.checked).toBe(true);
+      checked.set(true);
+      checked.set(false);
+      expect(box.checked).toBe(false);
+    });
+
+    it('should select the option matching a select value', () => {
+      const choice = Cell.source('b');
+      const select = render(
+        <select value={choice}>
+          <option value="a">A</option>
+          <option value="b">B</option>
+          <option value="c">C</option>
+        </select>
+      ) as HTMLSelectElement;
+
+      expect(select.value).toBe('b');
+      choice.set('c');
+      expect(select.value).toBe('c');
+    });
+
+    it('should set the value of a textarea', () => {
+      const text = Cell.source('first');
+      const textarea = render(<textarea value={text} />) as HTMLTextAreaElement;
+
+      expect(textarea.value).toBe('first');
+      textarea.value = 'typed';
+      text.set('second');
+      expect(textarea.value).toBe('second');
+    });
+
     it('should reactively replace and remove event listeners', () => {
       const clicks = Cell.source(0);
       type ClickHandler = (this: HTMLButtonElement, event: MouseEvent) => void;
