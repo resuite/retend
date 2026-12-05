@@ -108,6 +108,8 @@ export class VNode extends EventTarget {
   remove() {
     if (!this.parentNode) return;
     const index = this.parentNode.childNodes.indexOf(this);
+    // A shadow root points at its host without being one of its children.
+    if (index === -1) return;
     this.parentNode.childNodes.splice(index, 1);
     this.parentNode = null;
   }

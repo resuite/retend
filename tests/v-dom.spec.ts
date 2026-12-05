@@ -83,6 +83,19 @@ describe('VDOM node ownership', () => {
     expect(parent.childNodes).toEqual([a, b, c]);
     expect(a.parentNode).toBe(parent);
   });
+
+  it('leaves the host alone when a shadow root is removed', () => {
+    const window = new VWindow();
+    const host = window.document.createElement('div');
+    const child = window.document.createElement('span');
+    host.append(child);
+    const shadowRoot = host.attachShadow({ mode: 'open' });
+
+    shadowRoot.remove();
+
+    expect(host.childNodes).toEqual([child]);
+    expect(host.shadowRoot).toBe(shadowRoot);
+  });
 });
 
 describe('VDOM elements', () => {
