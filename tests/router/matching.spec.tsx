@@ -2,7 +2,11 @@ import type { DOMRenderer } from 'retend-web';
 
 import { createUnique, getActiveRenderer } from 'retend';
 import {
+  EagerRoute,
+  MatchResult,
+  MatchedRoute,
   Outlet,
+  RouteTree,
   Router,
   createRouterRoot,
   defineRoutes,
@@ -693,5 +697,40 @@ describe('Router Matching', () => {
     await router.navigate('/café');
     expect(router.getCurrentRoute().get().path).toBe('/café');
     expect(getTextContent(window.document.body)).toBe('Café');
+  });
+
+  it('should skip consecutive transient routes when flattening a match', () => {
+    const matched = (path: string, options: Partial<EagerRoute<unknown>>) =>
+      new MatchedRoute(Object.assign(new EagerRoute<unknown>(path), options));
+    const layout = matched('/', { component: () => 'Layout' });
+    const first = matched('/a', { isTransient: true });
+    const second = matched('/a/b', { isTransient: true });
+    const page = matched('/a/b/c', { component: () => 'Page' });
+    layout.child = first;
+    first.child = second;
+    second.child = page;
+
+    const result = new MatchResult(
+      new Map(),
+      layout,
+      '/a/b/c',
+      new URLSearchParams(),
+      null
+    );
+    result.flattenTransientRoutes();
+
+    expect(result.subTree).toBe(layout);
+    expect(layout.child).toBe(page);
+  });
+
+  it('should mark single-segment dynamic and wildcard routes written with a slash', () => {
+    const tree = RouteTree.fromRouteRecords([
+      { path: '/:id', component: () => 'Item' },
+      { path: '/*', component: () => 'Anything' },
+    ]);
+    const [dynamic, wildcard] = tree.roots as EagerRoute<unknown>[];
+
+    expect(dynamic.isDynamic).toBe(true);
+    expect(wildcard.isWildcard).toBe(true);
   });
 });

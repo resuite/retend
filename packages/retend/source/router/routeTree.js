@@ -348,9 +348,14 @@ export class MatchResult {
       this.subTree = this.subTree.child;
     }
 
+    // Several transient routes can follow one another, so each one's child is
+    // checked again after a route is skipped. The leaf is always kept.
     let current = this.subTree;
-    while (current?.child?.child) {
-      if (current?.child?.isTransient || !current.child?.component) {
+    while (current) {
+      while (
+        current.child?.child &&
+        (current.child.isTransient || !current.child.component)
+      ) {
         current.child = current.child.child;
       }
       current = current.child;
@@ -705,11 +710,6 @@ RouteTree.fromRouteRecords = (routeRecords, parent = null) => {
       }
       if (routeRecord.metadata) {
         leaf.metadata = routeRecord.metadata;
-      }
-
-      if (pathSegments.length <= 1) {
-        leaf.isDynamic = routeRecord.path.startsWith(':');
-        leaf.isWildcard = routeRecord.path.startsWith('*');
       }
 
       leaf.children =
