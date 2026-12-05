@@ -57,6 +57,7 @@ const FLUID_LIST_STYLES = `
  * @typedef AnimatedListElementProps
  *
  * @property {string} [_lastTranslate]
+ * @property {boolean} [_held]
  * @property {EffectTiming} [_lastTiming]
  * @property {Animation} [_restoredAnimation]
  * @property {Cell<number>} [_currentIndex]
@@ -411,9 +412,11 @@ export function FluidList(props) {
           const el = /** @type {AnimatedListElement} */ (
             animation.effect.target
           );
-          el._lastTranslate = undefined;
-          el._restoredAnimation = undefined;
-          el._lastTiming = undefined;
+          // A newer change may already have given the element another
+          // animation, so only its own is forgotten here.
+          if (el._restoredAnimation === animation) {
+            el._restoredAnimation = undefined;
+          }
           if (el._previousIndex && el._currentIndex) {
             el._previousIndex.set(el._currentIndex.get());
           }
@@ -442,6 +445,7 @@ export function FluidList(props) {
       // Held where it is until it is animated on, so it does not show at its
       // new place for a frame.
       el.style.translate = el._lastTranslate;
+      el._held = true;
     }
   };
 
@@ -468,7 +472,10 @@ export function FluidList(props) {
           fallbackTiming = animations[0]?.effect?.getComputedTiming();
         }
         const el = /** @type {AnimatedListElement} */ (child);
-        if (!el._lastTranslate) continue;
+        if (!el._lastTranslate) {
+          releaseHold(el);
+          continue;
+        }
         const timing = el._lastTiming ?? fallbackTiming;
         const keyframes = [
           { translate: el._lastTranslate },
@@ -476,7 +483,10 @@ export function FluidList(props) {
         ];
 
         el._restoredAnimation = el.animate(keyframes, timing);
-        el.style.removeProperty('translate');
+        // Used once: a later change saves its own starting point.
+        el._lastTranslate = undefined;
+        el._lastTiming = undefined;
+        releaseHold(el);
       }
 
       requestAnimationFrame(async () => {
@@ -523,6 +533,18 @@ export function FluidList(props) {
       })}
     </ul>
   );
+}
+
+/**
+ * Lets go of the place a moved item was held at while it waited for its
+ * animation.
+ *
+ * @param {AnimatedListElement} el
+ */
+function releaseHold(el) {
+  if (!el._held) return;
+  el._held = false;
+  el.style.removeProperty('translate');
 }
 
 class AnimationSessionManager {
