@@ -294,14 +294,15 @@ export function isSomewhatFalsy(value) {
 export const listenerModifiers = ['self', 'prevent', 'once', 'passive', 'stop'];
 
 /**
- * Splits a class value into class names: a string at its spaces, an array
- * item by item. Values that are not strings (`false`, `null`) give none.
+ * Splits a class value into class names: a string on any whitespace, an array
+ * item by item. Empty names, and values that are not strings (`false`,
+ * `null`), give none.
  *
  * @param {unknown} value
  * @returns {string[]}
  */
 function toClassNames(value) {
-  if (typeof value === 'string') return value.split(' ');
+  if (typeof value === 'string') return value.split(/\s+/).filter(Boolean);
   if (Array.isArray(value)) return value.flatMap(toClassNames);
   return [];
 }
@@ -334,7 +335,8 @@ export function normalizeClassValue(val, element) {
 
   if (Cell.isCell(val) && element) {
     if (val instanceof AsyncCell) useAwait()?.waitUntil(val);
-    let currentClassToken = '';
+    /** @type {string[]} */
+    let currentClasses = [];
     /**
      *
      * @param {unknown} newValue
@@ -342,15 +344,9 @@ export function normalizeClassValue(val, element) {
      */
     const setClasses = (newValue, element) => {
       const classes = toClassNames(newValue);
-      try {
-        if (currentClassToken) {
-          element.classList.remove(...currentClassToken.split(' '));
-        }
-        element.classList.add(...classes);
-      } catch {
-        //
-      }
-      currentClassToken = classes.join(' ');
+      element.classList.remove(...currentClasses);
+      element.classList.add(...classes);
+      currentClasses = classes;
     };
     /**
      * @this Element
@@ -373,8 +369,9 @@ export function normalizeClassValue(val, element) {
       });
       return '';
     }
-    currentClassToken = normalizeClassValue(value, element);
-    return currentClassToken;
+    const token = normalizeClassValue(value, element);
+    currentClasses = toClassNames(token);
+    return token;
   }
 
   if (typeof val === 'object' && val !== null && element) {
@@ -394,29 +391,11 @@ export function normalizeClassValue(val, element) {
        */
       function applyValue(newVal) {
         if (newVal instanceof Promise) {
-          newVal.then((newValue) => {
-            try {
-              if (newValue) {
-                this.classList.add(...key.split(' '));
-              } else {
-                this.classList.remove(...key.split(' '));
-              }
-            } catch {
-              //
-            }
-          });
+          newVal.then((newValue) => applyValue.call(this, newValue));
           return;
         }
-        try {
-          const newValue = newVal;
-          if (newValue) {
-            this.classList.add(...key.split(' '));
-          } else {
-            this.classList.remove(...key.split(' '));
-          }
-        } catch {
-          //
-        }
+        if (newVal) this.classList.add(...toClassNames(key));
+        else this.classList.remove(...toClassNames(key));
       }
 
       addCellListener(element, value, applyValue, false);

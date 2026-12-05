@@ -222,6 +222,33 @@ const runClassListTests = () => {
     expect(classesOf(element)).toContain('b');
     expect(classesOf(element)).toContain('c');
   });
+
+  it('should keep updating a reactive class after a value with extra spaces', () => {
+    const className = Cell.source('foo');
+    const element = render(<div class={[className]} />) as HTMLElement;
+
+    className.set(' bar  baz ');
+    expect(classesOf(element)).toContain('bar');
+    expect(classesOf(element)).toContain('baz');
+
+    className.set('qux');
+    expect(classesOf(element)).not.toContain('bar');
+    expect(classesOf(element)).not.toContain('baz');
+    expect(classesOf(element)).toContain('qux');
+  });
+
+  it('should toggle a class object key that has extra spaces', () => {
+    const on = Cell.source(true);
+    const element = render(
+      <div class={{ 'first second': on }} />
+    ) as HTMLElement;
+
+    on.set(false);
+    expect(classesOf(element)).not.toContain('first');
+    on.set(true);
+    expect(classesOf(element)).toContain('first');
+    expect(classesOf(element)).toContain('second');
+  });
 };
 
 describe('Class Attribute', () => {
