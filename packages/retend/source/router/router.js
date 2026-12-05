@@ -960,54 +960,106 @@ export function Link(props = {}) {
   if ('active' in props) {
     console.error('active attribute is reserved for router.');
   }
-  const { href: hrefProp, replace } = props;
+  const { href: hrefProp, replace, onClick: userOnClick } = props;
   const href = Cell.derived(() => {
     return Cell.isCell(hrefProp) ? hrefProp.get() : hrefProp;
   });
   const active = Cell.derived(() => {
     const hrefValue = href.get();
     const { fullPath } = currentRoute.get();
-    return Boolean(fullPath && hrefValue && fullPath.startsWith(hrefValue));
+    if (!fullPath || !hrefValue || URL.canParse(hrefValue)) return false;
+    const linkPath = pathnameOf(resolveHref(hrefValue, fullPath));
+    const currentPath = pathnameOf(fullPath);
+    // A link is active on its own page and on the pages under it, so
+    // `/docs` is active on `/docs/api` but not on `/docs-old`. `/` would be
+    // under every page, so it is active only on itself.
+    if (linkPath === '/' || currentPath === linkPath) {
+      return currentPath === linkPath;
+    }
+    const base = linkPath.endsWith('/') ? linkPath : `${linkPath}/`;
+    return currentPath.startsWith(base);
   });
 
-  /** @param {Event} event */
-  props.onClick = async (event) => {
-    const anchor = /** @type {HTMLElement} */ (event.currentTarget);
-    if (router.isNavigating) {
-      event.preventDefault();
-      return;
-    }
+  /** @param {MouseEvent} event */
+  const onClick = async (event) => {
+    if (typeof userOnClick === 'function') userOnClick(event);
+    if (event.defaultPrevented) return;
+    // Clicks that open the link elsewhere (a new tab or window, a download)
+    // are left to the browser.
+    if (event.button || event.metaKey || event.ctrlKey) return;
+    if (event.shiftKey || event.altKey) return;
+    const attributes = /** @type {Record<string, unknown>} */ (props);
+    const target = Cell.isCell(attributes.target)
+      ? attributes.target.get()
+      : attributes.target;
+    if (target && target !== '_self') return;
+    const download = Cell.isCell(attributes.download)
+      ? attributes.download.get()
+      : attributes.download;
+    if (download != null && download !== false) return;
+
     // Only navigate if the href is not a valid URL.
     // For valid URLs, the browser will handle the navigation.
     const hrefValue = href.get();
-    if (hrefValue && !URL.canParse(hrefValue)) {
-      if (
-        hrefValue.includes('#') &&
-        hrefValue.split('#')[0] === currentRoute.get().fullPath.split('#')[0]
-      ) {
-        return;
-      }
-      event.preventDefault();
-      const beforeEvent = new RouterNavigationEvent(
-        'beforenavigate',
-        { href: hrefValue, replace },
-        true
-      );
-      anchor.dispatchEvent(beforeEvent);
-      if (beforeEvent.defaultPrevented) return;
-
-      await router.navigate(hrefValue, { replace });
-
-      const afterEvent = new RouterNavigationEvent('afternavigate', {
-        href: hrefValue,
-        replace,
-      });
-      anchor.dispatchEvent(afterEvent);
+    if (!hrefValue || URL.canParse(hrefValue)) return;
+    const anchor = /** @type {HTMLElement} */ (event.currentTarget);
+    const { fullPath } = currentRoute.get();
+    const destination = resolveHref(hrefValue, fullPath);
+    // A link to a fragment of this same page only scrolls, which the browser
+    // does.
+    const hashIndex = destination.indexOf('#');
+    if (
+      hashIndex !== -1 &&
+      destination.slice(0, hashIndex) === (fullPath || '/').split('#')[0]
+    ) {
+      return;
     }
-  };
-  props.active = active;
+    event.preventDefault();
+    const beforeEvent = new RouterNavigationEvent(
+      'beforenavigate',
+      { href: hrefValue, replace },
+      true
+    );
+    anchor.dispatchEvent(beforeEvent);
+    if (beforeEvent.defaultPrevented) return;
 
-  return h(router.linkTag, props, ...IgnoredHProps);
+    await router.navigate(destination, { replace });
+
+    const afterEvent = new RouterNavigationEvent('afternavigate', {
+      href: hrefValue,
+      replace,
+    });
+    anchor.dispatchEvent(afterEvent);
+  };
+
+  return h(router.linkTag, { ...props, onClick, active }, ...IgnoredHProps);
+}
+
+/**
+ * Resolves a link's href against the current page, the way the browser
+ * resolves it for the anchor: `#part` and `?query` stay on the current path,
+ * and a relative path is resolved against the current directory. Paths that
+ * start with `/` are returned as they are.
+ *
+ * @param {string} href
+ * @param {string} fullPath
+ */
+function resolveHref(href, fullPath) {
+  if (href.startsWith('/')) return href;
+  const origin = 'http://retend.local';
+  const url = new URL(href, origin + (fullPath || '/'));
+  let pathname = url.pathname;
+  try {
+    pathname = decodeURI(pathname);
+  } catch {
+    // A malformed escape stays encoded.
+  }
+  return pathname + url.search + url.hash;
+}
+
+/** @param {string} path */
+function pathnameOf(path) {
+  return path.split(/[?#]/)[0] || '/';
 }
 
 /**
