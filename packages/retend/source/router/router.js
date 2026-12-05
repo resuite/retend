@@ -120,6 +120,8 @@ export class Router extends EventTarget {
   #latestNavigation = null;
   /** Set by a redirect so the navigation it starts keeps the redirect count. */
   #redirecting = false;
+  /** Whether a view transition's update callback is running. */
+  #inViewTransition = false;
   /** @type {string[]} */
   #history = [];
   /** @type {RouterMiddleware[]} */
@@ -186,23 +188,45 @@ export class Router extends EventTarget {
   }
 
   /**
+   * Runs a navigation's update, inside a view transition when they are
+   * enabled. A navigation that starts while a transition's update is running
+   * (a redirect, say) runs inside that transition instead of starting another,
+   * which would skip it.
+   *
    * @param {() => Promise<void>} callback
    * @param {string[]} transitionTypes
    */
   async #startTransition(callback, transitionTypes) {
-    // TODO: This assumes that the current active renderer is DOMRenderer
-    const renderer = getActiveRenderer();
-    const window = /** @type {Window} */ (renderer.host);
+    // The router can run without a renderer, or with one whose host has no
+    // document (GPUI, the server); those navigate without a transition.
+    const host = /** @type {Window | undefined} */ (getActiveRenderer()?.host);
+    const document = host && 'document' in host ? host.document : undefined;
     if (
       this.useViewTransitions &&
-      'document' in window &&
-      'startViewTransition' in window.document
+      !this.#inViewTransition &&
+      document &&
+      'startViewTransition' in document
     ) {
-      const transition = window.document.startViewTransition(callback);
-      transition.updateCallbackDone.then(() => {
-        for (const type of transitionTypes) transition.types?.add(type);
+      const transition = document.startViewTransition(async () => {
+        this.#inViewTransition = true;
+        try {
+          await callback();
+        } finally {
+          this.#inViewTransition = false;
+        }
       });
-      await transition.finished;
+      // A skipped transition rejects `ready`, which nothing else waits on.
+      transition.ready.catch(() => {});
+      transition.updateCallbackDone.then(
+        () => {
+          for (const type of transitionTypes) transition.types?.add(type);
+        },
+        () => {}
+      );
+      // The navigation fails with the update's own error, as it does
+      // without a transition.
+      await transition.updateCallbackDone;
+      await transition.finished.catch(() => {});
     } else await callback();
     // Waits for whatever effects have been scheduled to settle.
     await new Promise((resolve) => setTimeout(resolve, 0));
