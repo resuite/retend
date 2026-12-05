@@ -556,4 +556,29 @@ describe('Router Matching', () => {
       'Parent:[]Child:[Grandchild:[Unique Data]]'
     );
   });
+
+  it('should build the full path of catch-all, wildcard and hyphenated routes', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'docs', path: '/docs/:slug*', component: () => 'Docs' },
+        { name: 'user', path: '/users/:user-id', component: () => 'User' },
+        { name: 'not-found', path: '*', component: () => 'Not Found' },
+      ]),
+    });
+
+    await router.navigate('/docs/a/b');
+    let route = router.getCurrentRoute().get();
+    expect(route.fullPath).toBe('/docs/a/b');
+    expect(route.params.get('slug')).toBe('a/b');
+
+    await router.navigate('/users/42');
+    route = router.getCurrentRoute().get();
+    expect(route.fullPath).toBe('/users/42');
+    expect(route.params.get('user-id')).toBe('42');
+
+    await router.navigate('/missing/page?from=home');
+    route = router.getCurrentRoute().get();
+    expect(route.name).toBe('not-found');
+    expect(route.fullPath).toBe('/missing/page?from=home');
+  });
 });

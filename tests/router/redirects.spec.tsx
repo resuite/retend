@@ -284,4 +284,45 @@ describe('Router Redirects', () => {
     // asks once more from /b, and that redirect is over the limit.
     expect(bounces).toBe(2);
   });
+
+  it('should keep the requested query when the redirect target has its own', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { path: '/old', redirect: '/new?foo=1' },
+        { path: '/new', name: 'new', component: () => 'New' },
+      ]),
+    });
+
+    await router.navigate('/old?foo=9&bar=2');
+    const route = router.getCurrentRoute().get();
+    expect(route.fullPath).toBe('/new?bar=2&foo=1');
+    expect(route.query.get('foo')).toBe('1');
+    expect(route.query.get('bar')).toBe('2');
+  });
+
+  it('should use the hash of the redirect target when it has one', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { path: '/old', redirect: '/new#top' },
+        { path: '/new', name: 'new', component: () => 'New' },
+      ]),
+    });
+
+    await router.navigate('/old#other');
+    const route = router.getCurrentRoute().get();
+    expect(route.fullPath).toBe('/new#top');
+    expect(route.hash).toBe('top');
+  });
+
+  it('should fill hyphenated parameters into a redirect target', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { path: '/users/:user-id', redirect: '/people/:user-id' },
+        { path: '/people/:user-id', name: 'person', component: () => 'Person' },
+      ]),
+    });
+
+    await router.navigate('/users/42');
+    expect(router.getCurrentRoute().get().fullPath).toBe('/people/42');
+  });
 });
