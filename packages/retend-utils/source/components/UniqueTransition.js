@@ -66,17 +66,27 @@ function parseTransitionDuration(transitionDuration, element) {
 
   if (!transitionDuration) return duration;
   if (!transitionDuration.endsWith('s')) {
-    const durationVar = '--unique-transition-duration';
-    // Allows us to dynamically resolve the duration, so
-    // calc() or css vars can be passed in.
-    element.style.setProperty(durationVar, transitionDuration);
-    const styles = getComputedStyle(element);
-    const durationRaw = styles.getPropertyValue(durationVar);
+    // calc() or CSS variables: the browser works them out when they are
+    // set on a real time property. A custom property would come back as
+    // the text it was given.
+    const property = 'transition-delay';
+    const previousValue = element.style.getPropertyValue(property);
+    const previousPriority = element.style.getPropertyPriority(property);
+    element.style.setProperty(property, transitionDuration);
+    const durationRaw = getComputedStyle(element)
+      .getPropertyValue(property)
+      .split(',')[0]
+      .trim();
     duration = durationRaw.endsWith('ms')
       ? Number(durationRaw.slice(0, -2))
       : Number(durationRaw.slice(0, -1)) * 1000;
+    if (Number.isNaN(duration)) duration = 0;
 
-    element.style.removeProperty(durationVar);
+    if (previousValue) {
+      element.style.setProperty(property, previousValue, previousPriority);
+    } else {
+      element.style.removeProperty(property);
+    }
   } else {
     duration = transitionDuration.endsWith('ms')
       ? Number(transitionDuration.slice(0, -2))

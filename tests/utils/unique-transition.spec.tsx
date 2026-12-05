@@ -102,4 +102,30 @@ describe('UniqueTransition', () => {
       expect(parentPart[key]).toBeCloseTo(expected[key]);
     }
   });
+
+  it('works out a duration given with calc()', async () => {
+    const Box = createUnique(() => (
+      <UniqueTransition transitionDuration="calc(100ms + 0.1s)">
+        <div class="box" style={{ width: '50px', height: '50px' }} />
+      </UniqueTransition>
+    ));
+    const { box, moveToB } = await setUp(Box, (children) => (
+      <div class="moving-parent">{children}</div>
+    ));
+    // A parent animation, which is scrubbed forward by the duration.
+    const parent = document.querySelector('.moving-parent') as HTMLElement;
+    const parentAnimation = parent.animate([{ opacity: 1 }, { opacity: 0.9 }], {
+      duration: 10_000,
+    });
+
+    try {
+      await moveToB();
+      await vi.waitFor(() =>
+        expect(box().hasAttribute('data-transitioning')).toBe(true)
+      );
+      expect(Number.isFinite(Number(parentAnimation.currentTime))).toBe(true);
+    } finally {
+      parentAnimation.cancel();
+    }
+  });
 });
