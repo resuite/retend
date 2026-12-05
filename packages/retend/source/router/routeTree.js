@@ -579,6 +579,16 @@ export class RouteTree {
 export const routeToComponent = new WeakMap();
 
 /**
+ * For each transient route, the number of path segments that came from the
+ * parent it was built under. A route record with a path of several segments
+ * becomes a chain of transient routes; a lazy subtree at the end of the chain
+ * is later built under the last of them, and must start from the segments of
+ * that original parent.
+ * @type {WeakMap<EagerRoute<any>, number>}
+ */
+const transientBase = new WeakMap();
+
+/**
  *
  * Creates a route subtree that is just nested transient routes, if any.
  *
@@ -605,6 +615,7 @@ function createTransientTree(pathSegments, parentPathSegments, lazySubtree) {
 
   root = new EagerRoute(buildingPath);
   root.isTransient = pathSegments.length > 1;
+  if (root.isTransient) transientBase.set(root, parentPathSegments.length);
   root.isDynamic = pathSegments[0]?.startsWith(':');
   root.isWildcard = pathSegments[0]?.startsWith('*');
 
@@ -624,6 +635,9 @@ function createTransientTree(pathSegments, parentPathSegments, lazySubtree) {
       current.isDynamic = segment.startsWith(':');
       current.isWildcard = segment.startsWith('*');
       current.isTransient = idx !== pathSegments.length - 1;
+      if (current.isTransient) {
+        transientBase.set(current, parentPathSegments.length);
+      }
     }
     parent.children.push(current);
     idx++;
@@ -645,7 +659,8 @@ RouteTree.fromRouteRecords = (routeRecords, parent = null) => {
   const parentPathSegments = parent?.path.split('/').filter(Boolean) || [];
 
   if (parent?.isTransient) {
-    parentPathSegments.pop();
+    parentPathSegments.length =
+      transientBase.get(parent) ?? parentPathSegments.length - 1;
   }
 
   for (const routeRecord of routeRecords) {

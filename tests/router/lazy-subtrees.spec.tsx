@@ -220,6 +220,29 @@ describe('Router Lazy Subtrees', () => {
     await router.navigate('/other');
     expect(router.getCurrentRoute().get().name).toBe('other');
   });
+
+  it('should load a lazy subtree whose path has three segments', async () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const { host: window } = renderer;
+    const deep = defineRoute({
+      path: '/a/b/c',
+      name: 'deep',
+      component: () => 'Deep',
+    });
+    const router = new Router({
+      routes: defineRoutes([
+        {
+          path: '/a/b/c',
+          subtree: lazy(() => Promise.resolve({ default: deep })),
+        },
+      ]),
+    });
+    window.document.body.append(createRouterRoot(router));
+
+    await router.navigate('/a/b/c');
+    expect(router.getCurrentRoute().get().name).toBe('deep');
+    expect(getTextContent(window.document.body)).toBe('Deep');
+  });
 });
 
 describe('Router Lazy Subtrees with Advanced Matching', () => {
