@@ -2,7 +2,7 @@
 /** @import { SourceCell, ForOptions } from 'retend' */
 /** @import { JSX } from 'retend/jsx-runtime' */
 
-import { Cell, For, getActiveRenderer } from 'retend';
+import { AsyncCell, Cell, For, getActiveRenderer, useAwait } from 'retend';
 
 import { useDerivedValue } from '../hooks/use-derived-value.js';
 
@@ -101,8 +101,9 @@ const FLUID_LIST_STYLES = `
  * @property {JSX.ValueOrCell<string>} [staggeredDelay]
  * A string representing the delay applied to the transition of each list item, creating a staggered animation effect.  The delay is applied sequentially to each item in the list.
  *
- * @property {Cell<U[]>} items
+ * @property {Cell<U[]> | AsyncCell<U[]>} items
  * A `Cell` containing the array of data items to be rendered in the list. The `FluidList` component observes this `Cell` and automatically updates the list when the array changes.
+ * An async cell (`Cell.derivedAsync`) works too: the list is empty until it first loads, keeps showing the current items while a new list loads, and an enclosing `Await` waits for it.
  *
  * @property {JSX.ValueOrCell<string>} [itemHeight]
  * A string representing the fixed height of each list item. If not provided, the height will be determined by the content of the item.  This value should include a CSS unit (e.g., `'50px'`, `'2em'`, `'10vh'`).
@@ -209,7 +210,7 @@ export function FluidList(props) {
   }
   const {
     ref = Cell.source(null),
-    items,
+    items: itemsProp,
     itemKey,
     itemHeight: itemHeightProp,
     itemWidth: itemWidthProp,
@@ -225,6 +226,7 @@ export function FluidList(props) {
     ...rest
   } = props;
 
+  const items = useResolvedList(itemsProp);
   const manager = new AnimationSessionManager();
   const nextTranslate =
     'calc(var(--list-item-col) * var(--factor)) calc(var(--list-item-row) * var(--factor))';
@@ -533,6 +535,34 @@ export function FluidList(props) {
       })}
     </ul>
   );
+}
+
+/**
+ * The list as a plain cell. An async cell is followed: each list it loads
+ * replaces the last, unless a newer one was asked for in the meantime, and
+ * until the first one loads the list is empty.
+ *
+ * @template T
+ * @param {Cell<T[]> | AsyncCell<T[]>} list
+ * @returns {Cell<T[]>}
+ */
+function useResolvedList(list) {
+  if (!(list instanceof AsyncCell)) return list;
+  // Lets an enclosing Await, and server rendering, wait for the first list.
+  useAwait()?.waitUntil(list);
+  /** @type {SourceCell<T[]>} */
+  const resolved = Cell.source(/** @type {T[]} */ ([]));
+  let version = 0;
+  /** @param {T[] | Promise<T[]>} value */
+  const follow = (value) => {
+    const current = ++version;
+    Promise.resolve(value).then((next) => {
+      if (current === version) resolved.set(next ?? []);
+    });
+  };
+  list.listen(follow);
+  follow(/** @type {Promise<T[]>} */ (list.get()));
+  return resolved;
 }
 
 /**

@@ -346,6 +346,21 @@ starts.
   it failed in three runs out of four.
 - Commits: `ccc842db`, `17ee2553`.
 
+### `FluidList` accepts async lists
+
+`items` can be an async cell (`Cell.derivedAsync`) as well as a plain one.
+Agreed as a feature after UTILS-10; it widens the public type of `items`.
+
+- The list is empty until the first list loads. While a new list loads, the
+  current items stay on screen, and they move to their new places once it
+  arrives. A list that loads after a newer one was asked for is dropped.
+- An enclosing `Await` waits for the first list, so fallbacks and server
+  rendering show the loaded items, as they do for `For`.
+- How: `FluidList` follows the async cell with a plain cell of its own and
+  does its layout and animation from that. Before, it read `.length` of the
+  cell's promise, so every row and column count was `NaN`.
+- The playground has a "Load the list asynchronously" option with a delay.
+
 ### Setup-based hooks and server rendering
 
 - `useLiveDate` starts its timer when the first component using it is set up
