@@ -179,6 +179,35 @@ export const camelCasedAttributes = new Set([
 ]);
 
 /**
+ * HTML props written in camel case whose attribute is the same name in lower
+ * case, not hyphenated (`readOnly` is `readonly`, not `read-only`).
+ */
+const lowerCasedHTMLAttributes = new Set([
+  'accessKey',
+  'allowFullScreen',
+  'charSet',
+  'colSpan',
+  'contextMenu',
+  'crossOrigin',
+  'dateTime',
+  'encType',
+  'hrefLang',
+  'isMap',
+  'itemProp',
+  'itemRef',
+  'itemScope',
+  'itemType',
+  'noValidate',
+  'radioGroup',
+  'readOnly',
+  'referrerPolicy',
+  'rowSpan',
+  'srcLang',
+  'srcSet',
+  'useMap',
+]);
+
+/**
  * @template T
  * @template [This=Node]
  * @template [R=void]
@@ -625,9 +654,9 @@ export function setAttribute(
     return;
   }
 
-  const attributeName = key
-    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
-    .toLowerCase();
+  const attributeName = lowerCasedHTMLAttributes.has(key)
+    ? key.toLowerCase()
+    : key.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
 
   if (attributeName === 'class-name' || attributeName === 'class') {
     const normalizedClass = normalizeClassValue(value, element);
@@ -640,7 +669,7 @@ export function setAttribute(
   }
 
   if (isSomewhatFalsy(value)) {
-    element.removeAttribute(key);
+    element.removeAttribute(attributeName);
   } else {
     element.setAttribute(attributeName, value);
   }

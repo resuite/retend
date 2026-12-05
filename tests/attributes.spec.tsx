@@ -36,6 +36,48 @@ const runTests = () => {
     offset.set(20);
     expect(group?.getAttribute('transform')).toBe('translate(20 0)');
   });
+
+  it('should remove a hyphenated attribute when its reactive camelCase prop is cleared', () => {
+    const width = Cell.source<number | undefined>(2);
+    const element = render(
+      <svg>
+        <path strokeWidth={width} />
+      </svg>
+    );
+    const path = element.querySelector('path');
+
+    expect(String(path?.getAttribute('stroke-width'))).toBe('2');
+    width.set(undefined);
+    expect(path?.getAttribute('stroke-width')).toBeNull();
+  });
+
+  it('should write camelCase HTML props as their lowercase attributes', () => {
+    const element = render(
+      <form noValidate encType="text/plain">
+        <input readOnly maxLength={3} />
+        <table>
+          <tbody>
+            <tr>
+              <td colSpan={2} rowSpan={3} />
+            </tr>
+          </tbody>
+        </table>
+        <img srcSet="a.png 1x" crossOrigin="anonymous" />
+      </form>
+    );
+    const input = element.querySelector('input');
+    const cell = element.querySelector('td');
+    const image = element.querySelector('img');
+
+    expect(element.getAttribute('novalidate')).not.toBeNull();
+    expect(element.getAttribute('enctype')).toBe('text/plain');
+    expect(input?.getAttribute('readonly')).not.toBeNull();
+    expect(input?.getAttribute('read-only')).toBeNull();
+    expect(String(cell?.getAttribute('colspan'))).toBe('2');
+    expect(String(cell?.getAttribute('rowspan'))).toBe('3');
+    expect(image?.getAttribute('srcset')).toBe('a.png 1x');
+    expect(image?.getAttribute('crossorigin')).toBe('anonymous');
+  });
 };
 
 describe('Attributes', () => {
