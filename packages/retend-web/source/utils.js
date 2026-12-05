@@ -294,6 +294,19 @@ export function isSomewhatFalsy(value) {
 export const listenerModifiers = ['self', 'prevent', 'once', 'passive', 'stop'];
 
 /**
+ * Splits a class value into class names: a string at its spaces, an array
+ * item by item. Values that are not strings (`false`, `null`) give none.
+ *
+ * @param {unknown} value
+ * @returns {string[]}
+ */
+function toClassNames(value) {
+  if (typeof value === 'string') return value.split(' ');
+  if (Array.isArray(value)) return value.flatMap(toClassNames);
+  return [];
+}
+
+/**
  * Normalizes a JSX class attribute value to a string.
  *
  * Handles various input types for class values, including strings, arrays, objects, and cells.
@@ -324,14 +337,11 @@ export function normalizeClassValue(val, element) {
     let currentClassToken = '';
     /**
      *
-     * @param {string | string[]} newValue
+     * @param {unknown} newValue
      * @param {Element} element
      */
     const setClasses = (newValue, element) => {
-      const classes =
-        typeof newValue === 'string'
-          ? newValue.split(' ')
-          : (newValue?.flatMap(String.prototype.split) ?? []);
+      const classes = toClassNames(newValue);
       try {
         if (currentClassToken) {
           element.classList.remove(...currentClassToken.split(' '));

@@ -200,7 +200,43 @@ const runTests = () => {
   });
 };
 
+/** The element's class names, read in a way the browser and the VDom share. */
+const classesOf = (element: Element) =>
+  (element.getAttribute('class') ?? '').split(/\s+/).filter(Boolean);
+
+const runClassListTests = () => {
+  it('should handle a reactive class that becomes false or a list of names', () => {
+    const isActive = Cell.source(true);
+    const activeClass = Cell.derived(() => isActive.get() && 'active');
+    const listClass = Cell.source<string[]>(['a']);
+    const element = render(
+      <div class={['btn', activeClass, listClass]} />
+    ) as HTMLElement;
+
+    isActive.set(false);
+    listClass.set(['b', 'c']);
+
+    expect(classesOf(element)).toContain('btn');
+    expect(classesOf(element)).not.toContain('active');
+    expect(classesOf(element)).not.toContain('a');
+    expect(classesOf(element)).toContain('b');
+    expect(classesOf(element)).toContain('c');
+  });
+};
+
 describe('Class Attribute', () => {
+  describe('Class lists', () => {
+    describe('Browser', () => {
+      browserSetup();
+      runClassListTests();
+    });
+
+    describe('VDom', () => {
+      vDomSetup();
+      runClassListTests();
+    });
+  });
+
   describe('Browser', () => {
     browserSetup();
     runTests();
