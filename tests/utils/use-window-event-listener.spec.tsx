@@ -54,6 +54,24 @@ describe('useWindowEventListener', () => {
     expect(removeSpy).toHaveBeenCalledWith('resize', callback, undefined);
   });
 
+  it('leaves no listener behind for a component removed before it is set up', async () => {
+    const show = Cell.source(true);
+    const callback = vi.fn();
+    const Component = () => {
+      useWindowEventListener('resize', callback);
+      return <div>test</div>;
+    };
+    const App = () => <div>{If(show, Component)}</div>;
+
+    const renderer = getActiveRenderer() as DOMRenderer;
+    renderer.render(App);
+    show.set(false);
+    await runPendingSetupEffects();
+
+    window.dispatchEvent(new Event('resize'));
+    expect(callback).not.toHaveBeenCalled();
+  });
+
   it('should properly type event parameter based on event name', async () => {
     let receivedEvent: MouseEvent | undefined;
 
