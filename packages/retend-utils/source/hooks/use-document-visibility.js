@@ -1,4 +1,4 @@
-import { Cell } from 'retend';
+import { Cell, getActiveRenderer } from 'retend';
 
 import { createSharedHook } from '../internal/create-shared-hook.js';
 
@@ -20,11 +20,16 @@ const USE_DOCUMENT_VISIBILITY_KEY = Symbol(
  */
 export const useDocumentVisibility = createSharedHook({
   key: USE_DOCUMENT_VISIBILITY_KEY,
-  initialData: () => ({
-    visibilitySource: Cell.source(document.visibilityState),
-    count: 0,
-  }),
+  initialData: () => {
+    const { host } = getActiveRenderer();
+    // Server rendering has no visibility state; a page being rendered is
+    // one about to be shown.
+    /** @type {DocumentVisibilityState} */
+    const state = host?.document?.visibilityState ?? 'visible';
+    return { visibilitySource: Cell.source(state), count: 0 };
+  },
   setup: (data, { document }) => {
+    data.visibilitySource.set(document.visibilityState);
     data.handleVisibilityChange = () => {
       data.visibilitySource.set(document.visibilityState);
     };
