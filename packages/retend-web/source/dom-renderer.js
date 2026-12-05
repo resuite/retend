@@ -430,7 +430,10 @@ export class DOMRenderer {
         return element.namespaceURI === ns && element.localName === tagname;
       }, `expected <${tagname}>`);
       const element = /** @type {JsxElement} */ (claimed);
-      if (props?.dangerouslySetInnerHTML?.__html !== undefined) {
+      // Content set as raw HTML is not rendered from children, so it is not
+      // claimed node by node, whether given as an object or in a Cell.
+      const innerHTML = props?.dangerouslySetInnerHTML;
+      if (Cell.isCell(innerHTML) || innerHTML?.__html !== undefined) {
         hydrationData(element).claim.opaque = true;
       }
       if (hasChildren)

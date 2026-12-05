@@ -1452,6 +1452,18 @@ describe('Hydration', () => {
     expect(div?.shadowRoot?.textContent).toBe('Hello world.');
   });
 
+  it('should hydrate raw HTML given in a Cell', async () => {
+    const html = Cell.source({ __html: '<span id="raw">hi</span>' });
+    const template = () => <div id="raw-host" dangerouslySetInnerHTML={html} />;
+
+    const { document } = await setupHydration(template);
+    const host = document.querySelector('#raw-host');
+    expect(host?.querySelector('#raw')?.textContent).toBe('hi');
+
+    html.set({ __html: '<b>bye</b>' });
+    expect(host?.innerHTML).toBe('<b>bye</b>');
+  });
+
   it('should hydrate shadowroots with children', async () => {
     const template = () => (
       <div id="parent">
