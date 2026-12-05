@@ -20,6 +20,35 @@ const nextFrame = () =>
 describe('FluidList', () => {
   browserSetup();
 
+  it('keeps at least one row and column when empty', () => {
+    const items = Cell.source<Box[]>([]);
+    const element = render(
+      <div>
+        <FluidList
+          items={items}
+          itemHeight="40px"
+          itemWidth="100px"
+          maxRows={3}
+          Template={({ item }) => <div>{item.id}</div>}
+        />
+        <FluidList
+          items={items}
+          direction="inline"
+          itemHeight="40px"
+          itemWidth="100px"
+          maxColumns={3}
+          Template={({ item }) => <div>{item.id}</div>}
+        />
+      </div>
+    );
+
+    for (const list of element.querySelectorAll('ul')) {
+      const style = list.getAttribute('style') ?? '';
+      expect(style).not.toContain('repeat(0');
+      expect(style).not.toContain('* -1');
+    }
+  });
+
   it('adds its styles once to every document it renders into', () => {
     const items = Cell.source<Box[]>([{ id: 1 }]);
     const renderer = getActiveRenderer() as DOMRenderer;

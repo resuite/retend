@@ -247,8 +247,9 @@ export function FluidList(props) {
       return 1;
     }
     const maxRowsValue = maxRows.get();
+    // At least one row, even when the list is empty.
     if (maxRowsValue) {
-      return Math.min(maxRowsValue, len.get());
+      return Math.max(Math.min(maxRowsValue, len.get()), 1);
     }
     return Math.max(len.get(), 1);
   });
@@ -263,8 +264,9 @@ export function FluidList(props) {
       return 1;
     }
     const maxColsValue = maxCols.get();
+    // At least one column, even when the list is empty.
     if (maxColsValue) {
-      return Math.min(maxColsValue, len.get());
+      return Math.max(Math.min(maxColsValue, len.get()), 1);
     }
     return Math.max(len.get(), 1);
   });
