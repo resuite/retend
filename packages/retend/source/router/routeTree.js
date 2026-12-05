@@ -222,6 +222,13 @@ export class LazyRoute extends Route {
   }
 }
 
+/**
+ * The resolved metadata of each matched route and of its component, so
+ * collecting metadata again does not call metadata functions again.
+ * @type {WeakMap<object, { route?: Record<string, any> | null, component?: Record<string, any> | null }>}
+ */
+const resolvedMetadata = new WeakMap();
+
 /** @template T */
 export class MatchedRoute {
   /** @type {string | null} */ name;
@@ -280,55 +287,44 @@ export class MatchResult {
 
   /**
    * Collects metadata from matched routes in hierarchical order.
+   *
+   * The router calls this when a path matches and again once lazy components
+   * have loaded. Each route's metadata, and each component's, is resolved
+   * only once: a later call reuses it and adds only the metadata of
+   * components that have loaded since.
    */
   async collectMetadata() {
+    const options = { params: this.params, query: this.searchQueryParams };
+    /** @type {Record<string, any>[]} */
+    const sources = [];
     let current = this.subTree;
     while (current) {
-      if (
-        !(
-          current.metadata ||
-          (current.component &&
-            typeof current.component === 'function' &&
-            'metadata' in current.component)
-        )
-      ) {
-        current = current.child;
-        continue;
+      const resolved = resolvedMetadata.get(current) ?? {};
+      resolvedMetadata.set(current, resolved);
+      if (!('route' in resolved)) {
+        const { metadata } = current;
+        resolved.route =
+          typeof metadata === 'function' ? await metadata(options) : metadata;
       }
-
-      const metadataObject = current.metadata
-        ? typeof current.metadata === 'function'
-          ? await current.metadata({
-              params: this.params,
-              query: this.searchQueryParams,
-            })
-          : current.metadata
-        : null;
-
-      const embeddedMetadata =
-        typeof current.component === 'function' &&
-        'metadata' in current.component
-          ? typeof current.component.metadata === 'function'
-            ? await current.component.metadata({
-                params: this.params,
-                query: this.searchQueryParams,
-              })
-            : current.component.metadata
-          : null;
-
-      if (metadataObject) {
-        for (const [key, value] of Object.entries(metadataObject)) {
-          this.metadata.set(key, value);
-        }
+      // A component that is still lazy has no metadata yet.
+      const { component } = current;
+      if (!('component' in resolved) && typeof component === 'function') {
+        const metadata = 'metadata' in component ? component.metadata : null;
+        resolved.component =
+          typeof metadata === 'function' ? await metadata(options) : metadata;
       }
-
-      if (embeddedMetadata) {
-        for (const [key, value] of Object.entries(embeddedMetadata)) {
-          this.metadata.set(key, value);
-        }
-      }
-
+      if (resolved.route) sources.push(resolved.route);
+      if (resolved.component) sources.push(resolved.component);
       current = current.child;
+    }
+
+    // Rebuilt in order, so a nested route's metadata wins over its parent's
+    // whichever of them was resolved first.
+    this.metadata.clear();
+    for (const source of sources) {
+      for (const [key, value] of Object.entries(source)) {
+        this.metadata.set(key, value);
+      }
     }
   }
 

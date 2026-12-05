@@ -420,6 +420,8 @@ export class Router extends EventTarget {
     }
 
     await Promise.all(unwrapPromises);
+    // Picks up metadata of components that were lazy when the path matched;
+    // metadata already collected for the match is not computed again.
     await matchResult.collectMetadata();
     return {
       chain: chain.filter(Boolean),
