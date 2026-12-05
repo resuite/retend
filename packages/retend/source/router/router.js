@@ -54,6 +54,24 @@ const RouterScope = createScope('retend:Router');
  * @typedef {'push' | 'replace' | 'back' | 'sync'} NavigationMode
  */
 
+/**
+ * Removes a `.html` extension from a path's pathname and keeps its query and
+ * hash whole, including any `?` inside them.
+ * @param {string} rawPath
+ */
+function normalizePath(rawPath) {
+  const hashIndex = rawPath.indexOf('#');
+  const hash = hashIndex === -1 ? '' : rawPath.slice(hashIndex);
+  const beforeHash = hashIndex === -1 ? rawPath : rawPath.slice(0, hashIndex);
+  const queryIndex = beforeHash.indexOf('?');
+  // An empty query (`/page?`) is dropped, as the URL would show it.
+  const search = queryIndex === -1 ? '' : beforeHash.slice(queryIndex);
+  let pathname =
+    queryIndex === -1 ? beforeHash : beforeHash.slice(0, queryIndex);
+  if (pathname.endsWith('.html')) pathname = pathname.slice(0, -5);
+  return pathname + (search === '?' ? '' : search) + hash;
+}
+
 // ----------
 /** A client-side router for building dynamic web applications.
  *
@@ -278,9 +296,7 @@ export class Router extends EventTarget {
     }
     if (rawPath === '#') return;
 
-    const [pathRoot, pathQuery] = rawPath.split('?');
-    let path = pathRoot.endsWith('.html') ? pathRoot.slice(0, -5) : pathRoot;
-    if (pathQuery) path += `?${pathQuery}`;
+    const path = normalizePath(rawPath);
     const latest = this.#latestNavigation;
     if (latest?.path === path && !forceLoad) {
       // The newest navigation already goes here (the page's `load` and

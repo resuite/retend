@@ -650,4 +650,33 @@ describe('Router Matching', () => {
     expect(getTextContent(window.document.body)).toBe('Layout: Two');
     expect(layoutRenders).toBe(1);
   });
+
+  it('should keep a query value that contains a question mark', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'login', path: '/login', component: () => 'Login' },
+      ]),
+    });
+
+    await router.navigate('/login?next=/app?tab=2');
+    expect(router.getCurrentRoute().get().query.get('next')).toBe('/app?tab=2');
+  });
+
+  it('should strip .html only from the pathname', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'guide', path: '/guide', component: () => 'Guide' },
+      ]),
+    });
+
+    await router.navigate('/guide.html#intro');
+    let route = router.getCurrentRoute().get();
+    expect(route.name).toBe('guide');
+    expect(route.hash).toBe('intro');
+
+    await router.navigate('/guide#part.html');
+    route = router.getCurrentRoute().get();
+    expect(route.fullPath).toBe('/guide#part.html');
+    expect(route.hash).toBe('part.html');
+  });
 });
