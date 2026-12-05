@@ -471,70 +471,60 @@ function setDOMEventListener(el, key, value) {
       return;
     }
   } else {
-    const oldValue = element.__modifiedListenerList.get(rawEventName);
-    const oldUserFunction = oldValue?.__getInnerFunction?.();
-    if (
-      oldValue !== undefined &&
-      oldUserFunction &&
-      oldUserFunction !== value
-    ) {
-      element.removeEventListener(eventName, oldUserFunction);
+    // The listener added to the element is a wrapper around the handler, so
+    // that wrapper is what has to be removed.
+    const oldListener = element.__modifiedListenerList.get(rawEventName);
+    if (oldListener !== undefined) {
+      if (oldListener.__getInnerFunction?.() === value) return;
+      element.removeEventListener(eventName, oldListener);
       element.__modifiedListenerList.delete(rawEventName);
     }
 
     if (typeof value === 'function') {
-      /** @type {WrapperFn | undefined} */
+      /** @type {WrapperFn} */
       let wrapper = function (event) {
-        return value.bind(this)(event);
-      };
-      wrapper.__getInnerFunction = function () {
-        this; // only here to silence biome.
-        return value;
+        return value.call(this, event);
       };
 
       /** @type {Record<string, unknown>} */
       const options = {};
       for (const modifier of modifiers) {
-        const oldWrapper = wrapper;
+        const inner = wrapper;
         if (modifier === 'self') {
           wrapper = function (event) {
             if (event.target !== event.currentTarget) return;
-            oldWrapper.bind(this)(event);
+            return inner.call(this, event);
           };
         } else if (modifier === 'prevent') {
           wrapper = function (event) {
             event.preventDefault();
-            oldWrapper.bind(this)(event);
+            return inner.call(this, event);
           };
         } else if (modifier === 'once') {
           options.once = true;
           wrapper = function (event) {
-            oldWrapper.bind(this)(event);
-            const element = /** @type {JsxElement} */ (event.currentTarget);
-            element?.__modifiedListenerList.delete(rawEventName);
+            // The browser removes a `once` listener after it runs.
+            if (
+              element.__modifiedListenerList?.get(rawEventName) === listener
+            ) {
+              element.__modifiedListenerList.delete(rawEventName);
+            }
+            return inner.call(this, event);
           };
         } else if (modifier === 'stop') {
           wrapper = function (event) {
             event.stopPropagation();
-            oldWrapper.bind(this)(event);
-            const element = /** @type {JsxElement} */ (event.currentTarget);
-            element.__modifiedListenerList.delete(rawEventName);
+            return inner.call(this, event);
           };
         } else if (modifier === 'passive') {
           options.passive = true;
         }
-
-        wrapper.__getInnerFunction = function () {
-          this; // only here to silence biome.
-          if (oldWrapper.__getInnerFunction === wrapper?.__getInnerFunction) {
-            return oldWrapper;
-          }
-          return oldWrapper?.__getInnerFunction?.();
-        };
       }
 
-      element.addEventListener(eventName, wrapper, options);
-      element.__modifiedListenerList.set(rawEventName, wrapper);
+      const listener = wrapper;
+      listener.__getInnerFunction = () => value;
+      element.addEventListener(eventName, listener, options);
+      element.__modifiedListenerList.set(rawEventName, listener);
     }
   }
 }
