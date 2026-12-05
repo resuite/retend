@@ -147,6 +147,22 @@ describe('Attributes', () => {
       expect(textarea.value).toBe('second');
     });
 
+    it('should leave a reactive CSS variable unset while its value is empty', () => {
+      const accent = Cell.source<string | undefined>(undefined);
+      const element = render(
+        <div style={{ '--accent': accent, color: accent }} />
+      ) as HTMLElement;
+      window.document.body.append(element);
+
+      expect(element.getAttribute('style')).not.toContain('undefined');
+      expect(
+        getComputedStyle(element).getPropertyValue('--accent').trim()
+      ).toBe('');
+
+      accent.set('red');
+      expect(element.style.getPropertyValue('--accent')).toBe('red');
+    });
+
     it('should reactively replace and remove event listeners', () => {
       const clicks = Cell.source(0);
       type ClickHandler = (this: HTMLButtonElement, event: MouseEvent) => void;

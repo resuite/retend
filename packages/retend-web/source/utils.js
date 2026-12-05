@@ -270,7 +270,7 @@ export function convertObjectToCssStylesheet(styles, useHost, element) {
           raw.then((resolvedValue) => applyStyle.bind(element)(resolvedValue));
           const currentValue = element.style?.getPropertyValue(styleKey);
           return currentValue ? `${styleKey}: ${currentValue}` : '';
-        } else if (isSomewhatFalsy(value)) return '';
+        } else if (isSomewhatFalsy(raw)) return '';
         return `${styleKey}: ${raw}`;
       }
       if (isSomewhatFalsy(value)) return '';
