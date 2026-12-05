@@ -74,6 +74,8 @@ export function renderToString(template, window, mode) {
     }
 
     if (template.nodeType === window.Node.COMMENT_NODE) {
+      // A comment inside a text-only element would be read as its text.
+      if (mode) return '';
       return `<!--${escapeHTML(template.textContent ?? '')}-->`;
     }
 

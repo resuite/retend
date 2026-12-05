@@ -136,4 +136,17 @@ describe('Server HTML of text-only elements', () => {
     expect(html).not.toContain('</STYLE><b>');
     expect(html.match(/<\/style>/gi)).toHaveLength(1);
   });
+
+  it('leaves comments out of title, textarea, script and style', () => {
+    const window = new VWindow();
+    for (const tag of ['title', 'textarea', 'script', 'style']) {
+      const element = window.document.createElement(tag);
+      element.append(
+        window.document.createComment('retend:range-start'),
+        'Home',
+        window.document.createComment('retend:range-end')
+      );
+      expect(renderToString(element, window)).toBe(`<${tag}>Home</${tag}>`);
+    }
+  });
 });
