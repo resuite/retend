@@ -106,6 +106,11 @@ async function renderPath(options) {
       const currentRoute = router.getCurrentRoute();
 
       addMetaListener(router, document);
+      /** @type {string[]} */
+      const routeErrors = [];
+      router.addEventListener('routeerror', (event) => {
+        routeErrors.push(event.error.message);
+      });
 
       const appElement = document.querySelector(rootSelector);
       if (!appElement) {
@@ -141,6 +146,11 @@ async function renderPath(options) {
       }
 
       const finalPath = currentRoute.get().fullPath;
+      // Nothing was loaded: writing the empty page would replace index.html.
+      if (!finalPath) {
+        const reason = routeErrors.length ? ` ${routeErrors.join(' ')}` : '';
+        throw new Error(`Could not build the page for ${path}.${reason}`);
+      }
       const name = `${finalPath.replace(/^\//, '') || 'index'}.html`;
 
       const stringify = () => {
