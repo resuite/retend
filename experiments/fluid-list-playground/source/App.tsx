@@ -1,3 +1,4 @@
+import type { AsyncCell } from 'retend';
 import type { ListTemplateProps } from 'retend-utils/components';
 import type { JSX } from 'retend/jsx-runtime';
 
@@ -34,6 +35,17 @@ const speed = Cell.source(400);
 const stagger = Cell.source(0);
 const easing = Cell.source<keyof typeof EASINGS>('ease');
 const animateSizing = Cell.source(true);
+const asyncMode = Cell.source(false);
+const loadDelay = Cell.source(500);
+
+// The same tiles, handed to the list by an async cell that takes a while to
+// load each change.
+const asyncTiles = Cell.derivedAsync(async (get) => {
+  const list = get(tiles);
+  const delay = get(loadDelay);
+  await new Promise((resolve) => setTimeout(resolve, delay));
+  return list;
+});
 
 const log = Cell.source<{ id: number; text: string }[]>([]);
 let nextLogId = 1;
@@ -277,6 +289,23 @@ export const App = () => {
     () => `${wideItems.get() ? itemSize.get() * 2 : itemSize.get()}px`
   );
   const count = Cell.derived(() => tiles.get().length);
+  const listOf = (items: Cell<Tile[]> | AsyncCell<Tile[]>) => (
+    <FluidList
+      items={items}
+      itemKey="id"
+      direction={direction}
+      itemWidth={itemWidth}
+      itemHeight={px(itemSize)}
+      gap={px(gap)}
+      maxColumns={limit as never}
+      maxRows={limit as never}
+      speed={ms(speed)}
+      staggeredDelay={ms(stagger)}
+      easing={Cell.derived(() => EASINGS[easing.get()])}
+      animateSizing={animateSizing}
+      Template={TileView}
+    />
+  );
   const order = Cell.derived(
     () =>
       tiles
@@ -335,6 +364,22 @@ export const App = () => {
         />
         <EasingPicker />
         <Checkbox label="Animate size changes" model={animateSizing} />
+        <Checkbox label="Load the list asynchronously" model={asyncMode} />
+        {If(asyncMode, () => (
+          <Slider
+            label="Load delay"
+            model={loadDelay}
+            min={0}
+            max={3000}
+            step={50}
+            unit="ms"
+            note={
+              <small>
+                Each change reaches the list this long after it is made.
+              </small>
+            }
+          />
+        ))}
       </aside>
 
       <section class="stage">
@@ -347,21 +392,17 @@ export const App = () => {
         </div>
 
         <div class="list-frame">
-          <FluidList
-            items={tiles}
-            itemKey="id"
-            direction={direction}
-            itemWidth={itemWidth}
-            itemHeight={px(itemSize)}
-            gap={px(gap)}
-            maxColumns={limit as never}
-            maxRows={limit as never}
-            speed={ms(speed)}
-            staggeredDelay={ms(stagger)}
-            easing={Cell.derived(() => EASINGS[easing.get()])}
-            animateSizing={animateSizing}
-            Template={TileView}
-          />
+          {If(
+            asyncMode,
+            () => listOf(asyncTiles),
+            () => listOf(tiles)
+          )}
+          {If(
+            Cell.derived(() => asyncMode.get() && asyncTiles.pending.get()),
+            () => (
+              <p class="loading">Loading…</p>
+            )
+          )}
           {If(
             Cell.derived(() => count.get() === 0),
             () => (

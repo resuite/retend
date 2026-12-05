@@ -154,6 +154,18 @@ button:hover {
   overflow: auto;
 }
 
+.loading {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  margin: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--accent);
+  color: white;
+}
+
 .empty {
   position: absolute;
   inset: 0;
