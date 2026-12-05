@@ -209,14 +209,18 @@ export class Router extends EventTarget {
   }
 
   /**
+   * Runs the middlewares for a matched path. Returns the path to load: the
+   * same path, a path a middleware redirected to (whose own navigation runs
+   * the middlewares for it), or `undefined` when there were too many
+   * redirects.
+   *
    * @param {string} path
    * @param {MatchResult<ComponentOrComponentLoader>} matchResult
    * @param {MatchedRoute<ComponentOrComponentLoader>} targetMatch
-   * @param {RouteData | null} [workingPath]
-   * @returns {Promise<string | undefined>} The final path to navigate to or preload.
+   * @returns {Promise<string | undefined>}
    */
-  async #runMiddlewares(path, matchResult, targetMatch, workingPath) {
-    const currentPath = workingPath ?? this.#currentPath.get();
+  async #runMiddlewares(path, matchResult, targetMatch) {
+    const currentPath = this.#currentPath.get();
     /** @type {typeof currentPath | null} */
     const sourcePath = currentPath
       ? {
@@ -244,36 +248,26 @@ export class Router extends EventTarget {
       to: targetPath,
     };
     for (const middleware of this.#middlewares) {
-      const middlewareResponse = await middleware.callback(middlewareArgs);
-      if (middlewareResponse instanceof RouterMiddlewareResponse) {
-        if (middlewareResponse.type === 'redirect') {
-          // Block deep redirects
-          if (this.#redirectStackCount >= this.#maxRedirects) {
-            const message = `Your router redirected too many times (${
-              this.#maxRedirects
-            }). This is probably due to a circular redirect in your route configuration.`;
-            console.warn(message);
-
-            return;
-          }
-          // Ignore same-path redirects
-          if (middlewareResponse.path === path) {
-            continue;
-          }
-          this.#redirectStackCount++;
-          const nextMatchResult = await this.#routeTree.match(
-            middlewareResponse.path
-          );
-          const nextTargetMatch = nextMatchResult.leaf();
-          if (nextTargetMatch === null) return middlewareResponse.path;
-          return this.#runMiddlewares(
-            middlewareResponse.path,
-            nextMatchResult,
-            nextTargetMatch,
-            workingPath
-          );
-        }
+      const response = await middleware.callback(middlewareArgs);
+      if (
+        !(response instanceof RouterMiddlewareResponse) ||
+        response.type !== 'redirect'
+      ) {
+        continue;
       }
+      // Ignore same-path redirects
+      if (response.path === path) continue;
+      // Block deep redirects. The count covers route and middleware
+      // redirects alike, across every hop of one navigation.
+      if (this.#redirectStackCount >= this.#maxRedirects) {
+        const message = `Your router redirected too many times (${
+          this.#maxRedirects
+        }). This is probably due to a circular redirect in your route configuration.`;
+        console.warn(message);
+        return;
+      }
+      this.#redirectStackCount++;
+      return response.path;
     }
     return path;
   }
@@ -525,13 +519,7 @@ export class Router extends EventTarget {
       this.#logError(message);
       return null;
     }
-    const currentPath = this.#currentPath.get();
-    const finalPath = await this.#runMiddlewares(
-      path,
-      result,
-      target,
-      currentPath
-    );
+    const finalPath = await this.#runMiddlewares(path, result, target);
     if (isStale()) return null;
     if (finalPath !== path) {
       if (finalPath !== undefined) await this.#redirect(finalPath, mode);
