@@ -218,7 +218,7 @@ const runTests = () => {
     );
     const result = toString(element, window);
     expect(result).toBe(
-      '<div><template shadowrootmode="open"><div>Shadow content</div></template><div>Normal content</div></div>'
+      '<div><template shadowrootmode="open"><!--retend:shadow-start--><div>Shadow content</div><!--retend:shadow-end--></template><div>Normal content</div><!--retend:shadow-root--></div>'
     );
   });
 
@@ -234,7 +234,7 @@ const runTests = () => {
     );
     const result = toString(element, window);
     expect(result).toBe(
-      '<div><template shadowrootmode="open"><div>Shadow content</div></template></div>'
+      '<div><template shadowrootmode="open"><!--retend:shadow-start--><div>Shadow content</div><!--retend:shadow-end--></template><!--retend:shadow-root--></div>'
     );
   });
 
@@ -251,7 +251,7 @@ const runTests = () => {
     );
     const result = toString(element, window);
     expect(result).toBe(
-      '<div><template shadowrootmode="open"><style>.test { color: red; }</style><div class="test">Styled content</div></template></div>'
+      '<div><template shadowrootmode="open"><!--retend:shadow-start--><style>.test { color: red; }</style><div class="test">Styled content</div><!--retend:shadow-end--></template><!--retend:shadow-root--></div>'
     );
   });
 
@@ -272,7 +272,7 @@ const runTests = () => {
     );
     const result = toString(element, window);
     expect(result).toBe(
-      '<div><template shadowrootmode="open"><div><template shadowrootmode="open"><div>Inner content</div></template>Outer content</div></template></div>'
+      '<div><template shadowrootmode="open"><!--retend:shadow-start--><div><template shadowrootmode="open"><!--retend:shadow-start--><div>Inner content</div><!--retend:shadow-end--></template>Outer content<!--retend:shadow-root--></div><!--retend:shadow-end--></template><!--retend:shadow-root--></div>'
     );
   });
 
@@ -289,7 +289,7 @@ const runTests = () => {
     );
     const result = toString(element, window);
     expect(result).toBe(
-      '<div><template shadowrootmode="open"><div>Dynamic content</div></template></div>'
+      '<div><template shadowrootmode="open"><!--retend:shadow-start--><div>Dynamic content</div><!--retend:shadow-end--></template><!--retend:shadow-root--></div>'
     );
   });
 

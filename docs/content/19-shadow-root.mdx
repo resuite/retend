@@ -93,9 +93,34 @@ function IsolatedToggle() {
 }
 ```
 
+## Showing a Shadow Root Conditionally
+
+`<ShadowRoot>` can be placed anywhere among an element's children: directly, in a fragment, inside `If`, `Switch`, `For` or `Await`, or as what a component returns. Its content renders into the shadow root of that element, and is removed when the branch holding it goes away.
+
+```tsx
+import { Cell, If } from 'retend';
+import { ShadowRoot } from 'retend-web';
+
+function Preview() {
+  const isolated = Cell.source(true);
+
+  return (
+    <div class="preview">
+      {If(isolated, () => (
+        <ShadowRoot>
+          <p>Rendered in isolation.</p>
+        </ShadowRoot>
+      ))}
+    </div>
+  );
+}
+```
+
+The browser never removes a shadow root once an element has one. When the branch goes away, the element keeps an empty shadow root, and while it has one, its regular children are not displayed.
+
 ## Important Rules
 
 When using `<ShadowRoot>`, the following rules apply:
 
-1. **It lives inside an HTML element:** The `<ShadowRoot>` attaches to its direct parent. That parent is a standard HTML element (like a `<div>`, `<section>`, or `<article>`).
-2. **Only one per parent:** Two `<ShadowRoot>` components cannot share the exact same direct parent element.
+1. **It belongs to an HTML element:** The `<ShadowRoot>` attaches to the nearest element it is placed in, through fragments, control flow and components. That element is a standard HTML element (like a `<div>`, `<section>`, or `<article>`).
+2. **One shadow root per element:** Several `<ShadowRoot>` components in the same element share its one shadow root. Their content appears in the order the components appear.

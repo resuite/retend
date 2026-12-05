@@ -282,7 +282,7 @@ describe('retend-web HMR and shadow roots', () => {
     expect(host.textContent).toBe('');
   });
 
-  it('leaves a shadow-root component as it is when it cannot be updated in place', async () => {
+  it('updates a shadow-root component in place', async () => {
     const { document, hmr, mount } = setupDom();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     function Panel() {
@@ -301,16 +301,18 @@ describe('retend-web HMR and shadow roots', () => {
     }
 
     mount(() => <div class="host">{hmr(Panel)}</div>);
+    const host = document.querySelector('.host')!;
+    const shadowRoot = host.shadowRoot;
     await hotReloadModule({ Panel: NextPanel }, { Panel });
 
-    const host = document.querySelector('.host')!;
-    expect(host.shadowRoot?.textContent).toBe('panel');
+    expect(host.shadowRoot).toBe(shadowRoot);
+    expect(host.shadowRoot?.textContent).toBe('next-panel');
     expect(host.textContent).toBe('');
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 
-  it('keeps the previous output when an update starts rendering a ShadowRoot', async () => {
+  it('updates a component in place when it starts rendering a ShadowRoot', async () => {
     const { document, hmr, mount } = setupDom();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     function Panel() {
@@ -328,9 +330,9 @@ describe('retend-web HMR and shadow roots', () => {
     await hotReloadModule({ Panel: NextPanel }, { Panel });
 
     const host = document.querySelector('.host')!;
-    expect(host.textContent).toBe('light');
-    expect(host.shadowRoot).toBeNull();
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toBe('');
+    expect(host.shadowRoot?.textContent).toBe('shadow');
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 

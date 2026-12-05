@@ -1,11 +1,19 @@
 import type { VElement, VNode } from 'retend-server/v-dom';
 import type { DOMRenderer } from 'retend-web';
 
-import { Cell, getActiveRenderer } from 'retend';
+import {
+  Await,
+  Cell,
+  For,
+  If,
+  Switch,
+  getActiveRenderer,
+  waitForAsyncBoundaries,
+} from 'retend';
 import { ShadowRoot } from 'retend-web';
 import { assert, describe, expect, it } from 'vitest';
 
-import { browserSetup, getTextContent, vDomSetup } from './setup.tsx';
+import { browserSetup, getTextContent, timeout, vDomSetup } from './setup.tsx';
 
 const runTests = () => {
   it('should create a shadow root with default mode "open"', () => {
@@ -143,12 +151,163 @@ const runTests = () => {
     expect(getTextContent(alone)).toBe('0');
     expect(getTextContent(withSibling)).toBe('0 items');
   });
+
+  it('should attach a shadow root rendered inside If, and empty it when the branch goes away', () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const show = Cell.source(true);
+    const App = () => (
+      <div>
+        {If(show, () => (
+          <ShadowRoot>
+            <p>shadow</p>
+          </ShadowRoot>
+        ))}
+        <span>light</span>
+      </div>
+    );
+    const result = renderer.render(App) as HTMLElement & VElement;
+    const shadowRoot = result.shadowRoot;
+
+    assert(shadowRoot);
+    expect(getTextContent(shadowRoot)).toBe('shadow');
+    expect(getTextContent(result)).toBe('light');
+
+    show.set(false);
+    // The browser never removes a shadow root, so it stays, empty.
+    expect(result.shadowRoot).toBe(shadowRoot);
+    expect(getTextContent(shadowRoot)).toBe('');
+
+    show.set(true);
+    expect(getTextContent(shadowRoot)).toBe('shadow');
+    expect(getTextContent(result)).toBe('light');
+  });
+
+  it('should switch the shadow root content between Switch branches', () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const tab = Cell.source<'first' | 'second'>('first');
+    const App = () => (
+      <div>
+        {Switch(tab, {
+          first: () => <ShadowRoot>First</ShadowRoot>,
+          second: () => <ShadowRoot>Second</ShadowRoot>,
+        })}
+      </div>
+    );
+    const result = renderer.render(App) as HTMLElement & VElement;
+
+    assert(result.shadowRoot);
+    expect(getTextContent(result.shadowRoot)).toBe('First');
+
+    tab.set('second');
+    expect(getTextContent(result.shadowRoot)).toBe('Second');
+  });
+
+  it('should render a shadow root from inside a fragment', () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const App = () => (
+      <div>
+        <>
+          <ShadowRoot>inside</ShadowRoot>
+          <span>light</span>
+        </>
+      </div>
+    );
+    const result = renderer.render(App) as HTMLElement & VElement;
+
+    assert(result.shadowRoot);
+    expect(getTextContent(result.shadowRoot)).toBe('inside');
+    expect(getTextContent(result)).toBe('light');
+  });
+
+  it('should render a shadow root returned by a component', () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const Shadow = () => <ShadowRoot>from a component</ShadowRoot>;
+    const App = () => (
+      <div>
+        <Shadow />
+      </div>
+    );
+    const result = renderer.render(App) as HTMLElement & VElement;
+
+    assert(result.shadowRoot);
+    expect(getTextContent(result.shadowRoot)).toBe('from a component');
+  });
+
+  it('should keep several shadow roots on one element in order as one comes and goes', () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const show = Cell.source(true);
+    const App = () => (
+      <div>
+        <ShadowRoot>first </ShadowRoot>
+        {If(show, () => (
+          <ShadowRoot>second </ShadowRoot>
+        ))}
+        <ShadowRoot>third</ShadowRoot>
+      </div>
+    );
+    const result = renderer.render(App) as HTMLElement & VElement;
+    const shadowRoot = result.shadowRoot;
+
+    assert(shadowRoot);
+    expect(getTextContent(shadowRoot)).toBe('first second third');
+
+    show.set(false);
+    expect(getTextContent(shadowRoot)).toBe('first third');
+
+    show.set(true);
+    expect(getTextContent(shadowRoot)).toBe('first second third');
+  });
+
+  it('should follow the order of For items that render shadow roots', () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const items = Cell.source(['a', 'b', 'c']);
+    const App = () => (
+      <div>
+        {For(items, (item) => (
+          <ShadowRoot>{item}</ShadowRoot>
+        ))}
+      </div>
+    );
+    const result = renderer.render(App) as HTMLElement & VElement;
+    const shadowRoot = result.shadowRoot;
+
+    assert(shadowRoot);
+    expect(getTextContent(shadowRoot)).toBe('abc');
+
+    items.set(['c', 'a', 'b']);
+    expect(getTextContent(shadowRoot)).toBe('cab');
+
+    items.set(['c', 'b']);
+    expect(getTextContent(shadowRoot)).toBe('cb');
+  });
 };
 
 describe('ShadowRoot', () => {
   describe('Browser', () => {
     browserSetup();
     runTests();
+
+    it('should render a shadow root placed directly inside Await once it resolves', async () => {
+      const renderer = getActiveRenderer() as DOMRenderer;
+      const text = Cell.derivedAsync(async () => {
+        await timeout(10);
+        return 'resolved';
+      });
+      const App = () => (
+        <div>
+          <Await fallback={<span>loading</span>}>
+            <ShadowRoot>{text}</ShadowRoot>
+          </Await>
+        </div>
+      );
+      const result = renderer.render(App) as HTMLElement & VElement;
+      expect(getTextContent(result)).toBe('loading');
+
+      await waitForAsyncBoundaries();
+      assert(result.shadowRoot);
+      expect(getTextContent(result.shadowRoot)).toBe('resolved');
+      expect(getTextContent(result)).toBe('');
+    });
 
     // Event listeners are not supported in the VDom.
     it('should maintain event listeners in shadow DOM', () => {

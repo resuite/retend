@@ -1585,6 +1585,100 @@ describe('Hydration', () => {
     expect(content?.textContent).toBe('Nested shadow content');
   });
 
+  it('should hydrate a shadow root rendered inside If, and empty it when the branch goes away', async () => {
+    const show = Cell.source(true);
+    const template = () => (
+      <div id="if-host">
+        {If(show, () => (
+          <ShadowRoot>
+            <span id="in-shadow">In shadow</span>
+          </ShadowRoot>
+        ))}
+        <p>Light</p>
+      </div>
+    );
+
+    const { document } = await setupHydration(template);
+    const host = document.querySelector('#if-host');
+    const shadowRoot = host?.shadowRoot;
+
+    expect(shadowRoot?.textContent).toBe('In shadow');
+    expect(host?.textContent).toBe('Light');
+
+    show.set(false);
+    expect(host?.shadowRoot).toBe(shadowRoot);
+    expect(shadowRoot?.textContent).toBe('');
+
+    show.set(true);
+    expect(shadowRoot?.querySelector('#in-shadow')?.textContent).toBe(
+      'In shadow'
+    );
+  });
+
+  it('should hydrate several shadow roots on one element in order', async () => {
+    const show = Cell.source(true);
+    const template = () => (
+      <div id="ordered-host">
+        <ShadowRoot>first </ShadowRoot>
+        {If(show, () => (
+          <ShadowRoot>second </ShadowRoot>
+        ))}
+        <span>light</span>
+        <ShadowRoot>third</ShadowRoot>
+      </div>
+    );
+
+    const { document } = await setupHydration(template);
+    const host = document.querySelector('#ordered-host');
+
+    expect(host?.shadowRoot?.textContent).toBe('first second third');
+    expect(host?.textContent).toBe('light');
+
+    show.set(false);
+    expect(host?.shadowRoot?.textContent).toBe('first third');
+
+    show.set(true);
+    expect(host?.shadowRoot?.textContent).toBe('first second third');
+  });
+
+  it('should hydrate For items that render shadow roots', async () => {
+    const items = Cell.source(['a', 'b']);
+    const template = () => (
+      <div id="for-host">
+        {For(items, (item) => (
+          <ShadowRoot>{item}</ShadowRoot>
+        ))}
+      </div>
+    );
+
+    const { document } = await setupHydration(template);
+    const host = document.querySelector('#for-host');
+
+    expect(host?.shadowRoot?.textContent).toBe('ab');
+
+    items.set(['b', 'c', 'a']);
+    expect(host?.shadowRoot?.textContent).toBe('bca');
+  });
+
+  it('should hydrate a shadow root inside a fragment', async () => {
+    const template = () => (
+      <div id="fragment-host">
+        <>
+          <ShadowRoot>
+            <b>inside</b>
+          </ShadowRoot>
+          <span>light</span>
+        </>
+      </div>
+    );
+
+    const { document } = await setupHydration(template);
+    const host = document.querySelector('#fragment-host');
+
+    expect(host?.shadowRoot?.textContent).toBe('inside');
+    expect(host?.textContent).toBe('light');
+  });
+
   it('should hydrate shadowroots with If control flow', async () => {
     const show = Cell.source(true);
     const template = () => (

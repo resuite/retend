@@ -76,6 +76,30 @@ export class VNode extends EventTarget {
     }
   }
 
+  /** @param {(string | VNode)[]} nodes */
+  before(...nodes) {
+    if (!this.parentNode || !this.ownerDocument) return;
+    const { ownerDocument, parentNode } = this;
+
+    const newNodes = [];
+    for (const node of nodes) {
+      if (node instanceof VDocumentFragment) {
+        newNodes.push(...node.childNodes);
+      } else if (node instanceof VNode) {
+        newNodes.push(node);
+      } else {
+        newNodes.push(ownerDocument.createTextNode(node));
+      }
+    }
+    for (const node of newNodes) node.remove();
+    parentNode.childNodes.splice(
+      parentNode.childNodes.indexOf(this),
+      0,
+      ...newNodes
+    );
+    for (const node of newNodes) node.parentNode = parentNode;
+  }
+
   remove() {
     if (!this.parentNode) return;
     const index = this.parentNode.childNodes.indexOf(this);

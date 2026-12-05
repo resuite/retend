@@ -653,6 +653,39 @@ describe('Hydration Await', () => {
     expect(target?.querySelectorAll('#second-ordered-teleport').length).toBe(1);
   });
 
+  it('hydrates a ShadowRoot placed directly inside Await', async () => {
+    const template = () => {
+      const asyncText = Cell.derivedAsync(async () => {
+        await timeout(10);
+        return 'In Shadow';
+      });
+      return (
+        <div id="await-shadow-host">
+          <Await fallback={<span>Loading</span>}>
+            <ShadowRoot>
+              <span id="await-shadow-content">{asyncText}</span>
+            </ShadowRoot>
+            <p>Light</p>
+          </Await>
+        </div>
+      );
+    };
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { document } = await setupAwaitHydration(template);
+
+      const host = document.querySelector('#await-shadow-host');
+      expect(
+        host?.shadowRoot?.querySelector('#await-shadow-content')?.textContent
+      ).toBe('In Shadow');
+      expect(host?.textContent).toBe('Light');
+      expect(getHydrationErrors(errorSpy).length).toBe(0);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
   it('handles ShadowRoot within Await during hydration', async () => {
     const template = () => {
       const asyncText = Cell.derivedAsync(async () => {
