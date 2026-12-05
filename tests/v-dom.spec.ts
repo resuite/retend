@@ -2,6 +2,8 @@ import { renderToString } from 'retend-server/client';
 import { VWindow } from 'retend-server/v-dom';
 import { describe, expect, it } from 'vitest';
 
+import { updatePageMeta } from '../packages/retend-server/source/meta.js';
+
 describe('VDOM node ownership', () => {
   it('detaches moved nodes before replaceWith()', () => {
     const window = new VWindow();
@@ -96,6 +98,14 @@ describe('VDOM node ownership', () => {
     expect(host.childNodes).toEqual([child]);
     expect(host.shadowRoot).toBe(shadowRoot);
   });
+
+  it('links content set with innerHTML to its element', () => {
+    const window = new VWindow();
+    const div = window.document.createElement('div');
+    div.innerHTML = '<b>hi</b>';
+
+    expect(div.childNodes[0].parentNode).toBe(div);
+  });
 });
 
 describe('VDOM elements', () => {
@@ -117,6 +127,54 @@ describe('VDOM elements', () => {
     expect(renderToString(div, window)).toBe(
       '<div data-ok="1" xlink:href="#a"></div>'
     );
+  });
+
+  it('keeps class names unique and leaves out empty ones', () => {
+    const window = new VWindow();
+    const div = window.document.createElement('div');
+    div.classList.add('foo');
+    div.classList.add('foo', '', 'bar');
+
+    expect(div.getAttribute('class')).toBe('foo bar');
+  });
+
+  it('reads and writes inline styles through style', () => {
+    const window = new VWindow();
+    const div = window.document.createElement('div');
+
+    div.style.setProperty('color', 'red');
+    div.style.setProperty('--gap', '4px');
+    expect(div.getAttribute('style')).toBe('color: red; --gap: 4px');
+    expect(div.style.getPropertyValue('--gap')).toBe('4px');
+
+    div.style.removeProperty('color');
+    expect(div.getAttribute('style')).toBe('--gap: 4px');
+    div.style.removeProperty('--gap');
+    expect(div.getAttribute('style')).toBeNull();
+  });
+
+  it('finds the html element with querySelector', () => {
+    const window = new VWindow();
+    const { document } = window;
+
+    expect(document.querySelector('html')).toBe(document.documentElement);
+    expect(document.querySelectorAll('html')).toEqual([
+      document.documentElement,
+    ]);
+  });
+
+  it('adds a charset meta tag as the first child of the head', () => {
+    const window = new VWindow();
+    const { document } = window;
+    const title = document.createElement('title');
+    document.head.append(title);
+
+    updatePageMeta({ charset: 'utf-8' }, document);
+
+    const [first] = document.head.childNodes;
+    expect(first.tagName).toBe('META');
+    expect(first.parentNode).toBe(document.head);
+    expect(document.head.childNodes).toHaveLength(2);
   });
 });
 

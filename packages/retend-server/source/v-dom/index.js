@@ -339,8 +339,11 @@ export class VDomTokenList {
   /** @param {string[]} tokens */
   add(...tokens) {
     const className = this.element.getAttribute('class') ?? '';
-    const classes = className.split(' ').filter((c) => c.length > 0);
-    classes.push(...tokens);
+    const classes = className.split(/\s+/).filter((c) => c.length > 0);
+    // Each name appears once; empty names add nothing.
+    for (const token of tokens) {
+      if (token && !classes.includes(token)) classes.push(token);
+    }
     this.element.setAttribute('class', classes.join(' '));
   }
 
@@ -380,6 +383,68 @@ function isValidAttributeName(name) {
   return true;
 }
 
+/**
+ * The inline style of a virtual element, kept in its `style` attribute.
+ * Supports the methods the renderer uses.
+ */
+export class VStyleDeclaration {
+  /** @param {VElement} element */
+  constructor(element) {
+    this.element = element;
+  }
+
+  /** @returns {Map<string, string>} */
+  #read() {
+    const entries = new Map();
+    for (const declaration of (this.element.getAttribute('style') ?? '').split(
+      ';'
+    )) {
+      const colon = declaration.indexOf(':');
+      if (colon === -1) continue;
+      const name = declaration.slice(0, colon).trim();
+      if (name) entries.set(name, declaration.slice(colon + 1).trim());
+    }
+    return entries;
+  }
+
+  /** @param {Map<string, string>} entries */
+  #write(entries) {
+    if (entries.size === 0) {
+      this.element.removeAttribute('style');
+      return;
+    }
+    const text = [...entries]
+      .map(([name, value]) => `${name}: ${value}`)
+      .join('; ');
+    this.element.setAttribute('style', text);
+  }
+
+  /** @param {string} name */
+  getPropertyValue(name) {
+    return this.#read().get(name) ?? '';
+  }
+
+  /**
+   * @param {string} name
+   * @param {string | null} value
+   */
+  setProperty(name, value) {
+    const entries = this.#read();
+    if (value === null || value === '') entries.delete(name);
+    else entries.set(name, String(value));
+    this.#write(entries);
+  }
+
+  /** @param {string} name */
+  removeProperty(name) {
+    const entries = this.#read();
+    const previous = entries.get(name) ?? '';
+    entries.delete(name);
+    this.#write(entries);
+    return previous;
+  }
+}
+
 export class VElement extends VNode {
   /** @type {Map<string, string>} */
   #attributes;
@@ -402,6 +467,7 @@ export class VElement extends VNode {
     this.#attributes = new Map();
     this.#hiddenAttributes = new Map();
     this.classList = new VDomTokenList(this);
+    this.style = new VStyleDeclaration(this);
     this.scrollLeft = 0;
     this.scrollTop = 0;
   }
@@ -441,7 +507,9 @@ export class VElement extends VNode {
       );
       return;
     }
-    this.childNodes = [new MarkupContainerNode(html, this.ownerDocument)];
+    const markup = new MarkupContainerNode(html, this.ownerDocument);
+    markup.parentNode = this;
+    this.childNodes = [markup];
   }
 
   /** @param {string} name */
@@ -631,11 +699,15 @@ export class VDocument extends VNode {
 
   // NOTE: only supports id and tag selectors.
   /**
+   * Searches from the `<html>` element itself, which is part of the document.
    * @override
    * @param {string} selector
    */
   querySelector(selector) {
-    return this.documentElement.querySelector(selector);
+    const root = this.documentElement;
+    return matchesSelector(root, selector)
+      ? root
+      : root.querySelector(selector);
   }
 
   // NOTE: only supports id and tag selectors.
@@ -644,7 +716,9 @@ export class VDocument extends VNode {
    * @param {string} selector
    */
   querySelectorAll(selector) {
-    return this.documentElement.querySelectorAll(selector);
+    const root = this.documentElement;
+    const found = root.querySelectorAll(selector);
+    return matchesSelector(root, selector) ? [root, ...found] : found;
   }
 
   /**
@@ -799,6 +873,21 @@ export class VStorage {
   removeItem(key) {
     this.#values.delete(key);
   }
+}
+
+/**
+ * Whether an element matches a selector, by the same id and tag rules as
+ * `querySelector`.
+ *
+ * @param {VElement} element
+ * @param {string} selector
+ */
+function matchesSelector(element, selector) {
+  if (typeof selector !== 'string') return false;
+  if (selector.startsWith('#')) {
+    return element.getAttribute('id') === selector.slice(1);
+  }
+  return element.tagName.toLowerCase() === selector.toLowerCase();
 }
 
 /**
