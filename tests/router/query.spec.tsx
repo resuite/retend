@@ -325,4 +325,26 @@ describe('useRouteQuery', () => {
       'Filter: category3'
     );
   });
+
+  it('should clear every query parameter when there are several', async () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const { host: window } = renderer;
+    //@ts-expect-error: assigned when the route renders.
+    let query: AsyncRouteQuery = null;
+    const Search = () => {
+      query = useRouteQuery();
+      return <div>Search</div>;
+    };
+    const router = new Router({
+      routes: [{ name: 'search', path: '/search', component: Search }],
+    });
+    window.document.body.append(createRouterRoot(router));
+
+    await router.navigate('/search?a=1&b=2&c=3&d=4');
+    await query.clear();
+
+    const route = router.getCurrentRoute().get();
+    expect(route.fullPath).toBe('/search');
+    expect(route.query.toString()).toBe('');
+  });
 });
