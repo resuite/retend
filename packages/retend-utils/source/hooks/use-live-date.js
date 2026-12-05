@@ -1,5 +1,5 @@
 /** @import { SourceCell } from 'retend' */
-import { Cell, getActiveRenderer } from 'retend';
+import { Cell, getActiveRenderer, onSetup } from 'retend';
 import { getGlobalContext } from 'retend/context';
 
 const RUNNING_TIMERS_KEY = 'hooks:useLiveDate:timers';
@@ -29,25 +29,48 @@ const RUNNING_TIMERS_KEY = 'hooks:useLiveDate:timers';
  */
 export function useLiveDate(interval = 1000) {
   const { globalData } = getGlobalContext();
-  /** @type {{ host: Window }} */
-  const renderer = getActiveRenderer();
-  const { host: window } = renderer;
 
-  /** @type {Map<number, SourceCell<Date>>} */
+  /** @type {Map<number, LiveDateTimer>} */
   let runningTimers = globalData.get(RUNNING_TIMERS_KEY);
   if (!runningTimers) {
     runningTimers = new Map();
     globalData.set(RUNNING_TIMERS_KEY, runningTimers);
   }
 
-  let now = /** @type {SourceCell<Date>} */ (runningTimers.get(interval));
-  if (!now) {
-    now = Cell.source(new Date());
-    window.setInterval(() => {
-      now.set(new Date());
-    }, interval);
-    runningTimers.set(interval, now);
+  let timer = runningTimers.get(interval);
+  if (!timer) {
+    timer = { now: Cell.source(new Date()), count: 0, id: undefined };
+    runningTimers.set(interval, timer);
   }
+  const entry = timer;
 
-  return now;
+  // The timer runs while at least one caller is set up, and stops when the
+  // last one goes away.
+  onSetup(() => {
+    /** @type {{ host: Window }} */
+    const { host: window } = getActiveRenderer();
+    if (entry.count === 0) {
+      entry.now.set(new Date());
+      entry.id = window.setInterval(() => {
+        entry.now.set(new Date());
+      }, interval);
+    }
+    entry.count++;
+    return () => {
+      entry.count--;
+      if (entry.count === 0) {
+        window.clearInterval(entry.id);
+        entry.id = undefined;
+      }
+    };
+  });
+
+  return entry.now;
 }
+
+/**
+ * @typedef {object} LiveDateTimer
+ * @property {SourceCell<Date>} now
+ * @property {number} count
+ * @property {number | undefined} id
+ */
