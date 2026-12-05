@@ -487,7 +487,11 @@ export class DOMRenderer {
    * @returns {child is Node}
    */
   isNode(child) {
-    return child instanceof Node || child instanceof Ops.ShadowRootFragment;
+    // Nodes of this renderer's window, which can be an iframe's.
+    const NodeCtor = /** @type {typeof Node} */ (
+      /** @type {*} */ (this.host).Node
+    );
+    return child instanceof NodeCtor || child instanceof Ops.ShadowRootFragment;
   }
 
   /**
