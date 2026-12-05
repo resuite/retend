@@ -1,11 +1,11 @@
 import type { DOMRenderer } from 'retend-web';
 
-import { getActiveRenderer } from 'retend';
+import { Cell, If, getActiveRenderer } from 'retend';
 import { runPendingSetupEffects } from 'retend';
 import { useLocalStorage, useSessionStorage } from 'retend-utils/hooks';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { vDomSetup, browserSetup } from '../setup';
+import { vDomSetup, browserSetup, render, timeout } from '../setup';
 
 const localStorageKey = 'test-local-storage';
 const sessionStorageKey = 'test-session-storage';
@@ -125,6 +125,119 @@ describe('useStorage', () => {
       );
 
       expect(storageCell.get()).toBe('newValue');
+    });
+
+    it('keeps saving after the first component using the key unmounts', async () => {
+      let second!: ReturnType<typeof useLocalStorage<string>>;
+      const First = () => {
+        const theme = useLocalStorage('theme', 'light');
+        return <span>{theme}</span>;
+      };
+      const Second = () => {
+        second = useLocalStorage('theme', 'light');
+        return <span>{second}</span>;
+      };
+      const showFirst = Cell.source(true);
+      const element = render(
+        <div>
+          {If(showFirst, First)}
+          <Second />
+        </div>
+      );
+      window.document.body.append(element);
+      await runPendingSetupEffects();
+
+      showFirst.set(false);
+      await timeout(10);
+      second.set('dark');
+
+      expect(window.localStorage.getItem('theme')).toBe('"dark"');
+    });
+
+    it('goes back to the starting value when another tab removes the key, without writing it back', async () => {
+      const token = useLocalStorage<string>('token', 'none');
+      await runPendingSetupEffects();
+      token.set('abc');
+
+      window.localStorage.removeItem('token');
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'token',
+          oldValue: '"abc"',
+          newValue: null,
+          storageArea: window.localStorage,
+        })
+      );
+
+      expect(token.get()).toBe('none');
+      expect(window.localStorage.getItem('token')).toBeNull();
+    });
+
+    it('goes back to the starting values when another tab clears the storage', async () => {
+      const theme = useLocalStorage('theme', 'light');
+      const size = useLocalStorage('size', 12);
+      await runPendingSetupEffects();
+      theme.set('dark');
+      size.set(16);
+
+      window.localStorage.clear();
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: null,
+          storageArea: window.localStorage,
+        })
+      );
+
+      expect(theme.get()).toBe('light');
+      expect(size.get()).toBe(12);
+      expect(window.localStorage.length).toBe(0);
+    });
+
+    it('uses the starting value when the stored JSON cannot be read', () => {
+      window.localStorage.setItem('prefs', '{not json');
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const prefs = useLocalStorage('prefs', { dark: false });
+        expect(prefs.get()).toEqual({ dark: false });
+      } finally {
+        error.mockRestore();
+      }
+    });
+
+    it('keeps working in memory when the storage refuses to save', () => {
+      const setItem = vi
+        .spyOn(Storage.prototype, 'setItem')
+        .mockImplementation(() => {
+          throw new DOMException('Full', 'QuotaExceededError');
+        });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const draft = useLocalStorage('draft', '');
+        draft.set('hello');
+        draft.set('hello again');
+
+        expect(draft.get()).toBe('hello again');
+        expect(warn).toHaveBeenCalledTimes(1);
+      } finally {
+        setItem.mockRestore();
+        warn.mockRestore();
+      }
+    });
+
+    it('keeps working in memory when the browser blocks access to storage', () => {
+      const getter = vi
+        .spyOn(window, 'localStorage', 'get')
+        .mockImplementation(() => {
+          throw new DOMException('Blocked', 'SecurityError');
+        });
+      try {
+        const draft = useLocalStorage('draft', 'start');
+        expect(draft.get()).toBe('start');
+        draft.set('next');
+        expect(draft.get()).toBe('next');
+      } finally {
+        getter.mockRestore();
+      }
     });
   });
 

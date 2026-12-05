@@ -78,18 +78,34 @@ export const useSessionStorage = createStorageOptions(
   'sessionStorage'
 );
 
+const PARSE_FAILED = Symbol('parse failed');
+
 /**
- * Safely parses a JSON string and returns the parsed value or null on error.
- * @template T
+ * Parses a stored JSON string, or returns `PARSE_FAILED` if it cannot be read.
  * @param {string} jsonString - The JSON string to parse.
- * @returns {T | null} The parsed value or null if parsing fails.
+ * @returns {any}
  */
 function safeParseJson(jsonString) {
   try {
     return JSON.parse(jsonString);
   } catch (error) {
     console.error('Error parsing JSON:', error);
-    // @ts-ignore: The error is a JSON.parse error.
+    return PARSE_FAILED;
+  }
+}
+
+/**
+ * The storage object, or `null` when the browser refuses access to it (for
+ * example a `SecurityError` when storage is blocked).
+ *
+ * @param {any} window
+ * @param {'localStorage' | 'sessionStorage'} storageType
+ * @returns {Storage | null}
+ */
+function getStorage(window, storageType) {
+  try {
+    return window[storageType] ?? null;
+  } catch {
     return null;
   }
 }
@@ -105,26 +121,68 @@ function createStorageOptions(key, storageType) {
     initialData: () => ({
       /** @type {Map<string, SourceCell<any>>} */
       cells: new Map(),
+      /** @type {Map<string, any>} */
+      initialValues: new Map(),
+      /**
+       * Keys whose cell is being updated from the storage itself, which must
+       * not be written back.
+       * @type {Set<string>}
+       */
+      syncing: new Set(),
+      // The cells are shared by every caller, so what they do with storage
+      // must not end with the first caller. Their effects live in a context
+      // of their own that is never destroyed.
+      context: Cell.context(),
+      warned: false,
     }),
     setup: (data, window) => {
+      /**
+       * @param {string} key
+       * @param {any} value
+       */
+      const applyFromStorage = (key, value) => {
+        const cell = data.cells.get(key);
+        if (!cell) return;
+        data.syncing.add(key);
+        try {
+          cell.set(value);
+        } finally {
+          data.syncing.delete(key);
+        }
+      };
+
       data.handleStorageChange = (event) => {
         if (
           !(event instanceof StorageEvent) ||
-          event.storageArea !== window[storageType] ||
-          !event.key
+          event.storageArea !== getStorage(window, storageType)
         ) {
           return;
         }
 
-        const cell = data.cells.get(event.key);
-        if (cell) {
-          const newValue = event.newValue;
-          cell.set(newValue !== null ? safeParseJson(newValue) : null);
+        // A null key means the whole storage was cleared.
+        if (event.key === null) {
+          for (const key of data.cells.keys()) {
+            applyFromStorage(key, data.initialValues.get(key));
+          }
+          return;
         }
+
+        if (!data.cells.has(event.key)) return;
+        const initialValue = data.initialValues.get(event.key);
+        // A removed key, or one that cannot be read, goes back to the
+        // starting value, without writing it back to storage.
+        const parsed =
+          event.newValue === null
+            ? PARSE_FAILED
+            : safeParseJson(event.newValue);
+        applyFromStorage(
+          event.key,
+          parsed === PARSE_FAILED ? initialValue : parsed
+        );
       };
       window.addEventListener('storage', data.handleStorageChange);
     },
-    teardown: (data, { window }) => {
+    teardown: (data, window) => {
       window.removeEventListener('storage', data.handleStorageChange);
     },
     getValue: (data, key, initialValue) => {
@@ -133,23 +191,49 @@ function createStorageOptions(key, storageType) {
       if (!coreCell) {
         const renderer = getActiveRenderer();
         const { host: window } = renderer;
-        const valueFromStorage = window[storageType].getItem(key);
-        const value =
-          valueFromStorage !== null
-            ? safeParseJson(valueFromStorage)
-            : initialValue;
+        const storage = getStorage(window, storageType);
+
+        /** @param {any} value */
+        const write = (value) => {
+          if (!storage) return;
+          try {
+            storage.setItem(key, JSON.stringify(value));
+          } catch (error) {
+            // Full or blocked storage: the cell keeps working in memory.
+            if (!data.warned) {
+              data.warned = true;
+              console.warn(
+                `[retend-utils] Could not write to ${storageType}; values are kept in memory only.`,
+                error
+              );
+            }
+          }
+        };
+
+        /** @type {string | null} */
+        let valueFromStorage = null;
+        try {
+          valueFromStorage = storage ? storage.getItem(key) : null;
+        } catch {
+          valueFromStorage = null;
+        }
+        const parsed =
+          valueFromStorage === null
+            ? PARSE_FAILED
+            : safeParseJson(valueFromStorage);
+        const value = parsed === PARSE_FAILED ? initialValue : parsed;
 
         coreCell = Cell.source(value);
         data.cells.set(key, coreCell);
+        data.initialValues.set(key, initialValue);
 
-        if (valueFromStorage === null) {
-          window[storageType].setItem(key, JSON.stringify(value));
-        }
+        if (parsed === PARSE_FAILED) write(value);
 
-        coreCell.listen((value) => {
-          const renderer = getActiveRenderer();
-          const { host: window } = renderer;
-          window[storageType].setItem(key, JSON.stringify(value));
+        const cell = coreCell;
+        Cell.runWithContext(data.context, () => {
+          cell.listen((value) => {
+            if (!data.syncing.has(key)) write(value);
+          });
         });
       }
 
