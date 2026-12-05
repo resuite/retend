@@ -5,7 +5,7 @@ import * as retendModule from 'retend';
 import { getGlobalContext, setGlobalContext } from 'retend/context';
 import * as retendRouterModule from 'retend/router';
 
-import { buildPath } from '../source/server.js';
+import { HtmlOutputArtifact, buildPath } from '../source/server.js';
 import * as vdomModule from '../source/v-dom/index.js';
 
 const htmlShell =
@@ -50,9 +50,41 @@ async function buildRoutes(path, routes, shell = htmlShell) {
   }
 }
 
+/** @param {any[]} outputs */
+const htmlFiles = (outputs) =>
+  outputs.filter((output) => output instanceof HtmlOutputArtifact);
+
 test('a path that no route matches fails instead of replacing index.html', async () => {
   await assert.rejects(
     buildRoutes('/missing-page', [{ path: '/', component: () => 'Home' }]),
     /Could not build the page for \/missing-page\. No route matches path: \/missing-page/
   );
+});
+
+test('a redirect to the home page points at /', async () => {
+  const outputs = await buildRoutes('/old', [
+    { path: '/', component: () => 'Home' },
+    { path: '/old', redirect: '/' },
+  ]);
+  const names = htmlFiles(outputs).map((output) => output.name);
+  assert.deepEqual(names.toSorted(), ['index.html', 'old.html']);
+
+  const redirect = htmlFiles(outputs).find((o) => o.name === 'old.html');
+  const html = redirect.stringify();
+  assert.match(html, /url=\/"/);
+  assert.doesNotMatch(html, /\/\.html/);
+});
+
+test('a redirect target with a query is built into its own file and linked with the query after .html', async () => {
+  const outputs = await buildRoutes('/old', [
+    { path: '/target', component: () => 'Target' },
+    { path: '/old', redirect: '/target?a=1&b=2' },
+  ]);
+  const names = htmlFiles(outputs).map((output) => output.name);
+  assert.deepEqual(names.toSorted(), ['old.html', 'target.html']);
+
+  const redirect = htmlFiles(outputs).find((o) => o.name === 'old.html');
+  const html = redirect.stringify();
+  assert.match(html, /url=\/target\.html\?a=1&amp;b=2"/);
+  assert.match(html, /href="\/target\.html\?a=1&amp;b=2"/);
 });
