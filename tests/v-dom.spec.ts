@@ -1,3 +1,4 @@
+import { renderToString } from 'retend-server/client';
 import { VWindow } from 'retend-server/v-dom';
 import { describe, expect, it } from 'vitest';
 
@@ -81,5 +82,36 @@ describe('VDOM node ownership', () => {
     b.before(a);
     expect(parent.childNodes).toEqual([a, b, c]);
     expect(a.parentNode).toBe(parent);
+  });
+});
+
+describe('Server HTML of text-only elements', () => {
+  it('keeps </script> in script text from ending the script', () => {
+    const window = new VWindow();
+    const script = window.document.createElement('script');
+    script.setAttribute('type', 'application/json');
+    script.append(
+      JSON.stringify({ x: '</script><img src=x onerror=alert(1)>' })
+    );
+
+    const html = renderToString(script, window);
+    expect(html).not.toContain('</script><img');
+    expect(html).toContain('<\\/script><img');
+    // The escaped text still reads as the same JSON.
+    const text = html.slice(
+      html.indexOf('>') + 1,
+      html.lastIndexOf('</script>')
+    );
+    expect(JSON.parse(text).x).toBe('</script><img src=x onerror=alert(1)>');
+  });
+
+  it('keeps </style> in style text from ending the style', () => {
+    const window = new VWindow();
+    const style = window.document.createElement('style');
+    style.append('a::after { content: "</STYLE><b>x</b>"; }');
+
+    const html = renderToString(style, window);
+    expect(html).not.toContain('</STYLE><b>');
+    expect(html.match(/<\/style>/gi)).toHaveLength(1);
   });
 });
