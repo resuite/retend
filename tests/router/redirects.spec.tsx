@@ -1,7 +1,13 @@
 import type { DOMRenderer } from 'retend-web';
 
 import { getActiveRenderer } from 'retend';
-import { Router, createRouterRoot, defineRoutes } from 'retend/router';
+import {
+  Router,
+  createRouterRoot,
+  defineRouterMiddleware,
+  defineRoutes,
+  redirect,
+} from 'retend/router';
 import { describe, expect, it, vi } from 'vitest';
 
 import { getTextContent, vDomSetup } from '../setup.tsx';
@@ -249,5 +255,33 @@ describe('Router Redirects', () => {
 
     await router.back();
     expect(router.getCurrentRoute().get().fullPath).toBe('/home');
+  });
+
+  it('should stop a loop between a route redirect and a middleware redirect at maxRedirects', async () => {
+    let bounces = 0;
+    const bounce = defineRouterMiddleware(({ to }) => {
+      if (to.fullPath !== '/b') return;
+      bounces++;
+      if (bounces > 20) throw new Error('The redirect loop did not stop.');
+      return redirect('/a');
+    });
+    const router = new Router({
+      maxRedirects: 3,
+      routes: defineRoutes([
+        { path: '/a', redirect: '/b' },
+        { path: '/b', component: () => 'B' },
+      ]),
+      middlewares: [bounce],
+    });
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await router.navigate('/a');
+    } finally {
+      warn.mockRestore();
+    }
+    // /a redirects to /b (1), /b to /a (2) and /a to /b (3); the middleware
+    // asks once more from /b, and that redirect is over the limit.
+    expect(bounces).toBe(2);
   });
 });

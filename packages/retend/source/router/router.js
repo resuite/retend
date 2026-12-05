@@ -100,6 +100,8 @@ export class Router extends EventTarget {
    * @type {{ path: string, done: Promise<void> } | null}
    */
   #latestNavigation = null;
+  /** Set by a redirect so the navigation it starts keeps the redirect count. */
+  #redirecting = false;
   /** @type {string[]} */
   #history = [];
   /** @type {RouterMiddleware[]} */
@@ -448,6 +450,7 @@ export class Router extends EventTarget {
    * @param {NavigationMode} mode
    */
   #redirect(target, mode) {
+    this.#redirecting = true;
     return this.navigate(target, {
       replace: mode === 'replace' || mode === 'sync',
     });
@@ -494,17 +497,15 @@ export class Router extends EventTarget {
       ? constructURL(target.redirect, result)
       : null;
     if (activeRedirect && activeRedirect !== path) {
-      if (this.#redirectStackCount > this.#maxRedirects) {
+      if (this.#redirectStackCount >= this.#maxRedirects) {
         const message = `Error loading path ${path}: Router redirected too many times`;
         this.#logError(message);
-        this.#redirectStackCount = 0;
         return false;
       }
       this.#redirectStackCount++;
       await this.#redirect(activeRedirect, mode);
       return false;
     }
-    this.#redirectStackCount = 0;
 
     // Run Middlewares
     if (target === null) {
@@ -558,6 +559,17 @@ export class Router extends EventTarget {
   }
 
   /**
+   * Starts a navigation's redirect count over, unless the navigation was
+   * started by a redirect, which continues the count of the one it
+   * interrupted.
+   */
+  #startRedirectCount() {
+    const continuesRedirect = this.#redirecting;
+    this.#redirecting = false;
+    if (!continuesRedirect) this.#redirectStackCount = 0;
+  }
+
+  /**
    * Updates the browser history and renders the corresponding route component.
    *
    * @example
@@ -585,6 +597,7 @@ export class Router extends EventTarget {
    * @return {Promise<void>} A promise that resolves when the navigation is complete.
    */
   async navigate(path, options) {
+    this.#startRedirectCount();
     if (!this.#assertNotLocked(path)) return;
     this.#pendingNavigations++;
     try {
@@ -624,6 +637,7 @@ export class Router extends EventTarget {
    * @return {Promise<void>} A promise that resolves when the navigation is complete.
    */
   async replace(path) {
+    this.#startRedirectCount();
     if (!this.#assertNotLocked(path)) return;
     this.#pendingNavigations++;
     try {
@@ -643,6 +657,7 @@ export class Router extends EventTarget {
    * @return {Promise<void>} A promise that resolves when the sync completes.
    */
   async sync(path) {
+    this.#startRedirectCount();
     this.#pendingNavigations++;
     try {
       await this.#load({ rawPath: path, navigate: false });
@@ -654,6 +669,7 @@ export class Router extends EventTarget {
   async back() {
     const lastPath = this.#history[this.#history.length - 2];
     if (!lastPath) return;
+    this.#startRedirectCount();
     if (!this.#assertNotLocked(lastPath)) return;
     this.#pendingNavigations++;
     try {
