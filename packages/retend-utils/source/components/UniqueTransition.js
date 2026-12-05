@@ -270,15 +270,31 @@ function restoreTransition(elementState, handle, options) {
         }
       }
 
-      const [animation] = element.getAnimations(); // guaranteed to be the correct animation
-      if (!animation) continue;
-      const animationFinished = animation.finished.finally(() => {
-        animation.cancel();
+      const cleanUp = () => {
         element.removeAttribute('data-transitioning');
         if (topLayer && element.hasAttribute('data-top-layer')) {
           element.removeAttribute('data-top-layer');
           element.removeAttribute('popover');
         }
+      };
+
+      // The element can have other animations running, so its own is found
+      // by name.
+      const animation = element
+        .getAnimations()
+        .find(
+          (animation) =>
+            animation instanceof CSSAnimation &&
+            animation.animationName === `animate-${id}`
+        );
+      // None when it has already finished, as with a duration of 0.
+      if (!animation) {
+        cleanUp();
+        continue;
+      }
+      const animationFinished = animation.finished.finally(() => {
+        animation.cancel();
+        cleanUp();
       });
 
       finishedAnimations.push(animationFinished);
