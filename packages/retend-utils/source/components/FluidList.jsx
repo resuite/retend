@@ -416,19 +416,24 @@ export function FluidList(props) {
 
   const beforeDomUpdates = () => manager.startNewSession();
 
+  // Whether items are still moving from an earlier change.
   let animationIsAlreadyRunning = false;
-  // Run only for interrupted animation sessions and moved nodes.
+  // Run only for interrupted animation sessions and moved nodes: a node that
+  // is moved in the DOM loses its running transition, so where it was is
+  // saved here and it is animated on from there after the update.
   /** @param {ChildNode[]} nodes */
   const onBeforeNodesMove = async (nodes) => {
     if (!animationIsAlreadyRunning) return;
-    animationIsAlreadyRunning = true;
     for (const child of nodes) {
       if (!(child instanceof HTMLElement)) continue;
       const el = /** @type {AnimatedListElement} */ (child);
       if (el._restoredAnimation) el._restoredAnimation.commitStyles();
       el._lastTranslate = getComputedStyle(child).translate;
       el._lastTiming = el.getAnimations()[0]?.effect?.getComputedTiming();
-      if (el._restoredAnimation) el.style.removeProperty('translate');
+      el._restoredAnimation?.cancel();
+      // Held where it is until it is animated on, so it does not show at its
+      // new place for a frame.
+      el.style.translate = el._lastTranslate;
     }
   };
 
@@ -440,6 +445,7 @@ export function FluidList(props) {
     }
 
     const sessionId = manager.activeSessionId;
+    animationIsAlreadyRunning = true;
     requestAnimationFrame(async () => {
       const list = ref.get();
       if (!list) return;
@@ -462,6 +468,7 @@ export function FluidList(props) {
         ];
 
         el._restoredAnimation = el.animate(keyframes, timing);
+        el.style.removeProperty('translate');
       }
 
       requestAnimationFrame(async () => {
