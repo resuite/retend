@@ -76,9 +76,12 @@ export function useRouteQuery() {
       currentRoute.get().query.toString()
     );
     updateSearchParams(newSearchParams);
-    const nextRoute = `${
-      currentRoute.get().path
-    }?${newSearchParams.toString()}`;
+    const { path, hash } = currentRoute.get();
+    const search = newSearchParams.toString();
+    // The page's hash stays; an empty query leaves no `?` behind.
+    const nextRoute = `${path}${search ? `?${search}` : ''}${
+      hash ? `#${hash}` : ''
+    }`;
     await router.navigate(nextRoute);
   };
 

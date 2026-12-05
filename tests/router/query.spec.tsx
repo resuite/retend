@@ -347,4 +347,26 @@ describe('useRouteQuery', () => {
     expect(route.fullPath).toBe('/search');
     expect(route.query.toString()).toBe('');
   });
+
+  it('should keep the hash when changing the query', async () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const { host: window } = renderer;
+    //@ts-expect-error: assigned when the route renders.
+    let query: AsyncRouteQuery = null;
+    const Docs = () => {
+      query = useRouteQuery();
+      return <div>Docs</div>;
+    };
+    const router = new Router({
+      routes: [{ name: 'docs', path: '/docs', component: Docs }],
+    });
+    window.document.body.append(createRouterRoot(router));
+
+    await router.navigate('/docs?tab=api#methods');
+    await query.set('tab', 'guide');
+
+    const route = router.getCurrentRoute().get();
+    expect(route.fullPath).toBe('/docs?tab=guide#methods');
+    expect(route.hash).toBe('methods');
+  });
 });
