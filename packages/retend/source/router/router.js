@@ -47,6 +47,13 @@ export * from './events.js';
 /** @type {Scope<RouterData>} */
 const RouterScope = createScope('retend:Router');
 
+/**
+ * How a navigation changes the router's history: `push` adds an entry,
+ * `replace` swaps the current one, `back` returns to the previous one, and
+ * `sync` adopts a URL the browser has already moved to.
+ * @typedef {'push' | 'replace' | 'back' | 'sync'} NavigationMode
+ */
+
 // ----------
 /** A client-side router for building dynamic web applications.
  *
@@ -278,16 +285,14 @@ export class Router extends EventTarget {
     if (beforeEvent.defaultPrevented) return;
 
     const navigationId = ++this.#navigationId;
+    /** @type {NavigationMode} */
+    const mode = replace ? 'replace' : navigate ? 'push' : 'sync';
     const callback = async () => {
-      // A sync adopts a URL the browser already shows, so a redirect from
-      // it replaces that entry.
-      const redirectReplace = Boolean(replace) || !navigate;
       const wasLoaded = await this.#update(
         path,
-        replace,
+        mode,
         transitionTypes,
-        navigationId,
-        redirectReplace
+        navigationId
       );
       if (navigate && wasLoaded) {
         const event = new RouteLoadCompletedEvent({
@@ -364,48 +369,40 @@ export class Router extends EventTarget {
   }
 
   /**
-   * Discerns the direction of navigation based on the current stack.
+   * Records a loaded path in the internal history stack and returns the
+   * direction of the navigation.
+   *
+   * - `replace` swaps the current entry.
+   * - `back` returns to the previous entry.
+   * - `sync` adopts a URL the browser moved to on its own: the previous
+   *   entry means the browser went back; anything else is a new entry.
+   * - `push` adds an entry, or in stack mode returns to an earlier one.
    *
    * @param {string} targetPath
-   * @param {boolean} [replace]
+   * @param {NavigationMode} mode
    * @returns {'forwards' | 'backwards' | 'neutral'}
    */
-  #calculateDirection(targetPath, replace) {
-    const currentPath = this.#history.at(-1);
-    if (currentPath === targetPath) return 'neutral';
-    if (replace) return 'neutral';
-
+  #commitHistory(targetPath, mode) {
+    const history = this.#history;
+    if (mode === 'replace') {
+      history.pop();
+      history.push(targetPath);
+      return 'neutral';
+    }
+    if ((mode === 'back' || mode === 'sync') && history.at(-2) === targetPath) {
+      history.pop();
+      return 'backwards';
+    }
+    if (history.at(-1) === targetPath) return 'neutral';
     if (this.#stackMode) {
-      const previousIndex = this.#history.indexOf(targetPath);
-      if (previousIndex !== -1 && previousIndex < this.#history.length - 1) {
+      const index = history.indexOf(targetPath);
+      if (index !== -1) {
+        this.#history = history.slice(0, index + 1);
         return 'backwards';
       }
     }
-
+    history.push(targetPath);
     return 'forwards';
-  }
-
-  /**
-   * Updates the internal history stack based on the determined direction.
-   *
-   * @param {string} targetPath
-   * @param {boolean | undefined} replace
-   * @param {'forwards' | 'backwards' | 'neutral'} direction
-   */
-  #updateInternalHistory(targetPath, replace, direction) {
-    if (direction === 'neutral' && !replace) return;
-    if (replace) {
-      this.#history.pop();
-      this.#history.push(targetPath);
-      return;
-    }
-
-    if (direction === 'backwards' && this.#stackMode) {
-      const targetIndex = this.#history.indexOf(targetPath);
-      if (targetIndex !== -1) {
-        this.#history = this.#history.slice(0, targetIndex + 1);
-      }
-    } else this.#history.push(targetPath);
   }
 
   /** @param {string} message */
@@ -416,26 +413,31 @@ export class Router extends EventTarget {
   }
 
   /**
+   * Follows a redirect from a navigation in `mode`. The redirect replaces the
+   * history entry only when that navigation would have: a replace, or a sync
+   * adopting a URL the browser already shows. A pushed navigation redirects
+   * with a push, so the page it left stays in history.
+   *
+   * @param {string} target
+   * @param {NavigationMode} mode
+   */
+  #redirect(target, mode) {
+    return this.navigate(target, {
+      replace: mode === 'replace' || mode === 'sync',
+    });
+  }
+
+  /**
    * Loads the route component corresponding to the specified path into the router outlet.
    *
    * @param {string} path
-   * @param {boolean | undefined} replace
+   * @param {NavigationMode} mode
    * @param {string[]} transitionTypes
    * @param {number} navigationId The number this navigation was given when
    * it started.
-   * @param {boolean} [redirectReplace] Whether a redirect from this path
-   * replaces the current history entry. A redirect handles history the way
-   * the navigation that reached it would have: a pushed navigation redirects
-   * with a push, so the page it left stays in history.
    * @returns {Promise<boolean>} A promise that resolves to `true` if the route was loaded successfully, `false` otherwise.
    */
-  async #update(
-    path,
-    replace,
-    transitionTypes,
-    navigationId,
-    redirectReplace = false
-  ) {
+  async #update(path, mode, transitionTypes, navigationId) {
     if (path === '#') return false;
     // A newer navigation started while this one waited: it stops here,
     // before changing anything.
@@ -473,7 +475,7 @@ export class Router extends EventTarget {
         return false;
       }
       this.#redirectStackCount++;
-      await this.navigate(activeRedirect, { replace: redirectReplace });
+      await this.#redirect(activeRedirect, mode);
       return false;
     }
     this.#redirectStackCount = 0;
@@ -493,9 +495,7 @@ export class Router extends EventTarget {
     );
     if (isStale()) return false;
     if (finalPath !== path) {
-      if (finalPath !== undefined) {
-        await this.navigate(finalPath, { replace: redirectReplace });
-      }
+      if (finalPath !== undefined) await this.#redirect(finalPath, mode);
       return false;
     }
     if (result.subTree === null) {
@@ -522,12 +522,10 @@ export class Router extends EventTarget {
       this.#internalState.routeChain.set(chain);
     });
 
-    // Direction
-    const direction = this.#calculateDirection(result.path, replace);
+    // History and direction
+    const direction = this.#commitHistory(result.path, mode);
     transitionTypes.push(direction);
     if (deepTransition) transitionTypes.push(deepTransition);
-
-    this.#updateInternalHistory(result.path, replace, direction);
     this.#title = title;
 
     return true;
@@ -652,7 +650,7 @@ export class Router extends EventTarget {
       const callback = async () => {
         const wasLoaded = await this.#update(
           lastPath,
-          false,
+          'back',
           transitionTypes,
           navigationId
         );

@@ -150,4 +150,25 @@ describe('attachRouter()', () => {
       expect(router.getCurrentRoute().get().fullPath).toBe('/');
     });
   });
+
+  it('keeps router.back() in step after the browser goes back', async () => {
+    const { host: window } = getActiveRenderer() as DOMRenderer;
+    const router = createRouter();
+    detach = attachRouter(router, window);
+    window.document.body.append(createRouterRoot(router));
+
+    await router.navigate('/');
+    await router.navigate('/about');
+
+    window.history.back();
+    await vi.waitFor(() => {
+      expect(router.getCurrentRoute().get().fullPath).toBe('/');
+    });
+
+    // The router has no page before `/` now, so there is nothing to go back
+    // to; it must not return to `/about`.
+    await router.back();
+    expect(router.getCurrentRoute().get().fullPath).toBe('/');
+    expect(getTextContent(window.document.body)).toBe('Home');
+  });
 });

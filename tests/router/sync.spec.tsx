@@ -34,4 +34,41 @@ describe('router.sync()', () => {
 
     router.removeEventListener('routeloadcompleted', loadCompleted);
   });
+
+  it('treats syncing to the previous path as going back', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'a', path: '/a', component: () => 'A' },
+        { name: 'b', path: '/b', component: () => 'B' },
+      ]),
+    });
+
+    await router.navigate('/a');
+    await router.navigate('/b');
+    // The browser went back.
+    await router.sync('/a');
+    expect(router.getCurrentRoute().get().fullPath).toBe('/a');
+
+    // There is no page before /a, so back() stays.
+    await router.back();
+    expect(router.getCurrentRoute().get().fullPath).toBe('/a');
+  });
+
+  it('treats syncing to any other path as a new page', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'a', path: '/a', component: () => 'A' },
+        { name: 'b', path: '/b', component: () => 'B' },
+        { name: 'c', path: '/c', component: () => 'C' },
+      ]),
+    });
+
+    await router.navigate('/a');
+    await router.navigate('/b');
+    // The browser went forward, or the URL was changed by hand.
+    await router.sync('/c');
+
+    await router.back();
+    expect(router.getCurrentRoute().get().fullPath).toBe('/b');
+  });
 });
