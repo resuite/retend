@@ -291,3 +291,78 @@ style values from cells (including async ones) reach the server HTML.
 
 `retend-server` now runs its build tests with `node --test`. Two of them run
 a small Vite build with the plugin, which takes a few hundred milliseconds.
+
+## Utils
+
+### A key removed in another tab goes back to its starting value (UTILS-02)
+
+When another tab removes a key that `useLocalStorage` or `useSessionStorage`
+holds, or clears the storage, the cell goes back to the starting value it was
+created with. Nothing is written back, so storage stays empty until this tab
+sets the value again.
+
+- Not chosen: setting the cell to `null`. A cell declared as
+  `useLocalStorage('theme', 'light')` would hold a value its type does not
+  allow.
+- Stored JSON that cannot be read also gives the starting value, and the
+  unreadable entry is replaced with it.
+- When storage is blocked or full, the cell keeps working in memory and one
+  warning is logged, as it already behaved during server rendering.
+- UTILS-01, 02 and 03 share one commit: they are one rewrite of the same
+  function. Commit: `c3efe254`.
+
+### Empty number and date fields in `Input` (UTILS-09)
+
+An empty number field gives the model `NaN`, and an empty date field an
+invalid `Date`. Writing either back clears the field. The model's types stay
+`number` and `Date`.
+
+- Not chosen: `null`, which would change the public types.
+- The model's starting value wins over the field's own `value`, unless it is
+  `null` or `undefined`; then the model takes the field's value. Before, any
+  falsy model value (`''`, `0`, `false`) gave way.
+- Dates are written as `YYYY-MM-DD` in UTC, matching how `new Date()` reads a
+  date field; date-times are written in local time, matching how it reads
+  those.
+- Commit: `9d1c04b0`.
+
+### `FluidList` continues interrupted moves (UTILS-10)
+
+The code that carries a moved item on from where it was, when the list
+changes again mid-move, now runs; before, a flag kept it off, and interrupted
+items jumped. A moved item is also held where it was until its new animation
+starts.
+
+- Not chosen: deleting the code and keeping the jump.
+- Checked by hand in the playground: with a 2-second move interrupted
+  halfway, no item jumps. Under very fast repeated changes (the playground's
+  Rapid fire), a few items still jump a short way at each change; before,
+  every item did.
+- Commit: `ccc842db`.
+
+### Setup-based hooks and server rendering
+
+- `useLiveDate` starts its timer when the first component using it is set up
+  and stops it when the last one goes away (UTILS-06, `95f15fe0`). Called
+  outside a component, the date ticks only after setup effects have run.
+  During server rendering it does not tick; before, it started a timer there
+  that never stopped.
+- `useWindowEventListener` adds its listener at setup rather than during
+  render (UTILS-07, `6ee65b41`).
+- `useDocumentVisibility` gives `'visible'` during server rendering
+  (UTILS-05, `c676d0d3`).
+
+### Not reproduced
+
+UTILS-13 also said the transition could pick another animation of the
+element as its own. A test could not make that happen, since the
+transition's own rule replaces the element's CSS animations and restored
+transitions are added after it. The transition now finds its animation by
+name anyway; the commit's test covers the case that did fail, a duration of
+0 (`6c4e3f8a`).
+
+### Playground
+
+`experiments/fluid-list-playground` is a page for trying `FluidList` by hand:
+every option, add, remove and reorder, an interrupted move and rapid changes.
+Run it with `pnpm --filter fluid-list-playground dev`.
