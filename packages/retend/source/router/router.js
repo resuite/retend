@@ -94,6 +94,12 @@ export class Router extends EventTarget {
    * however long each one takes.
    */
   #navigationId = 0;
+  /**
+   * The newest navigation while it runs: where it goes, and a promise that
+   * settles when it is done.
+   * @type {{ path: string, done: Promise<void> } | null}
+   */
+  #latestNavigation = null;
   /** @type {string[]} */
   #history = [];
   /** @type {RouterMiddleware[]} */
@@ -273,7 +279,21 @@ export class Router extends EventTarget {
     const [pathRoot, pathQuery] = rawPath.split('?');
     let path = pathRoot.endsWith('.html') ? pathRoot.slice(0, -5) : pathRoot;
     if (pathQuery) path += `?${pathQuery}`;
-    if (this.#currentPath.get()?.fullPath === path && !forceLoad) return;
+    const latest = this.#latestNavigation;
+    if (latest?.path === path && !forceLoad) {
+      // The newest navigation already goes here (the page's `load` and
+      // `DOMContentLoaded` both sync, say): this request waits for it
+      // instead of starting over.
+      await latest.done;
+      return;
+    }
+    if (this.#currentPath.get()?.fullPath === path && !forceLoad) {
+      // Staying here is the newest request: a navigation still in flight to
+      // somewhere else (the browser went back while it loaded) must not land.
+      this.#navigationId++;
+      this.#latestNavigation = null;
+      return;
+    }
 
     const oldHistoryLength = this.#history.length;
     const transitionTypes = /** @type {string[]} */ ([]);
@@ -306,7 +326,13 @@ export class Router extends EventTarget {
       }
     };
 
-    await this.#startTransition(callback, transitionTypes);
+    const done = this.#startTransition(callback, transitionTypes);
+    this.#latestNavigation = { path, done };
+    try {
+      await done;
+    } finally {
+      if (this.#navigationId === navigationId) this.#latestNavigation = null;
+    }
   }
 
   #getCurrentPath() {
@@ -610,14 +636,13 @@ export class Router extends EventTarget {
   /**
    * Adopts an external URL into the router without echoing back to history.
    * Unlike `navigate()` and `replace()`, no `routeloadcompleted` event is
-   * dispatched. If a navigation is already in progress, the call returns
-   * without loading `path`, so the router keeps its current route.
+   * dispatched. A sync is a navigation like any other: it takes over from a
+   * navigation still in progress.
    *
    * @param {string} path - The current host path to adopt.
    * @return {Promise<void>} A promise that resolves when the sync completes.
    */
   async sync(path) {
-    if (this.isNavigating) return;
     this.#pendingNavigations++;
     try {
       await this.#load({ rawPath: path, navigate: false });

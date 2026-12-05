@@ -50,6 +50,18 @@ describe('Overlapping navigations', () => {
     expect(completed).toEqual(['/fast']);
   });
 
+  it('lets a sync take over from a navigation that is still loading', async () => {
+    const router = createRouter('/slow');
+
+    await router.navigate('/home');
+    const slow = router.navigate('/slow');
+    // The browser went back to /home while /slow was loading.
+    const sync = router.sync('/home');
+    await Promise.all([slow, sync]);
+
+    expect(router.getCurrentRoute().get().fullPath).toBe('/home');
+  });
+
   it('reports isNavigating until every overlapping navigation has finished', async () => {
     const router = createRouter('/slow');
 
@@ -62,5 +74,25 @@ describe('Overlapping navigations', () => {
 
     await slow;
     expect(router.isNavigating).toBe(false);
+  });
+
+  it('waits for a navigation already going to the same path instead of starting it again', async () => {
+    let middlewareCalls = 0;
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'slow', path: '/slow', component: () => 'Slow' },
+      ]),
+      middlewares: [
+        defineRouterMiddleware(async () => {
+          middlewareCalls++;
+          await timeout(20);
+        }),
+      ],
+    });
+
+    // The page's `DOMContentLoaded` and `load` events both sync.
+    await Promise.all([router.sync('/slow'), router.sync('/slow')]);
+    expect(router.getCurrentRoute().get().fullPath).toBe('/slow');
+    expect(middlewareCalls).toBe(1);
   });
 });
