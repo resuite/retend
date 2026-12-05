@@ -85,6 +85,28 @@ describe('VDOM node ownership', () => {
   });
 });
 
+describe('VDOM elements', () => {
+  it('refuses attribute names that would end the attribute or the tag', () => {
+    const window = new VWindow();
+    const div = window.document.createElement('div');
+
+    for (const name of [
+      '"><script>alert(1)</script><x',
+      'a b',
+      'a=b',
+      'a/b',
+      '',
+    ]) {
+      expect(() => div.setAttribute(name, '')).toThrow();
+    }
+    div.setAttribute('data-ok', '1');
+    div.setAttribute('xlink:href', '#a');
+    expect(renderToString(div, window)).toBe(
+      '<div data-ok="1" xlink:href="#a"></div>'
+    );
+  });
+});
+
 describe('Server HTML of text-only elements', () => {
   it('keeps </script> in script text from ending the script', () => {
     const window = new VWindow();

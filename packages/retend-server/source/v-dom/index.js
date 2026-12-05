@@ -353,6 +353,31 @@ export class VDomTokenList {
   }
 }
 
+/**
+ * A valid attribute name, as the DOM defines it: at least one character, and
+ * no ASCII whitespace, NULL, `/`, `=` or `>`.
+ */
+const INVALID_ATTRIBUTE_NAME_CHARACTERS = new Set([
+  '\t',
+  '\n',
+  '\f',
+  '\r',
+  ' ',
+  '\0',
+  '/',
+  '=',
+  '>',
+]);
+
+/** @param {string} name */
+function isValidAttributeName(name) {
+  if (name.length === 0) return false;
+  for (const character of name) {
+    if (INVALID_ATTRIBUTE_NAME_CHARACTERS.has(character)) return false;
+  }
+  return true;
+}
+
 export class VElement extends VNode {
   /** @type {Map<string, string>} */
   #attributes;
@@ -427,6 +452,14 @@ export class VElement extends VNode {
    *  @param {string} value
    */
   setAttribute(name, value) {
+    // The same rule as the DOM: a name that would end the attribute or the
+    // tag when written out is refused.
+    if (!isValidAttributeName(name)) {
+      throw new DOMException(
+        `"${name}" is not a valid attribute name.`,
+        'InvalidCharacterError'
+      );
+    }
     this.#attributes.set(name, value);
   }
 
