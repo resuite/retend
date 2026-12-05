@@ -215,3 +215,79 @@ added; `<textarea value>` works the same way.
 - The Rspack plugin imports `node:url` with a type-check exception, because
   `retend-web` has no Node.js types and the plugin only runs in Node.
 - `retend-web` now runs its plugin tests with `node --test`.
+
+## Server rendering and static build
+
+### A path that matches no route fails the build (SERVER-04)
+
+When a page in `pages` matches no route, the build stops with an error that
+names the path and gives the router's reason. Before, the empty page was
+written as `index.html`.
+
+- Not chosen: skipping the path with a warning. The build would succeed
+  with a page missing.
+- Commit: `b32399cc`.
+
+### Attribute names follow the browser's rule (SERVER-03)
+
+The virtual DOM's `setAttribute` throws an `InvalidCharacterError` for an
+empty name or one with whitespace, NULL, `/`, `=` or `>`, the same rule the
+browser applies. Names such as `xlink:href` and `data-*` still work.
+
+- Not chosen: escaping or dropping bad names quietly while rendering. The
+  same code would then throw in the browser and pass on the server.
+- Commit: `dc81976e`.
+
+### Script and style text is escaped, not refused (SERVER-02)
+
+`</script` and `</style` inside `<script>` and `<style>` text are written as
+`<\/script` and `<\/style`. JavaScript, JSON and CSS read these the same
+way, so the content keeps working.
+
+- Commit: `d15f699f`.
+
+### No comments inside text-only elements (SERVER-05)
+
+Server HTML leaves comments out of `<title>`, `<textarea>`, `<script>` and
+`<style>`, because the browser reads them as text there.
+
+- Known limitation, not new: hydrating control flow (`If`, `For`, ...)
+  placed directly inside `<title>` or `<textarea>` still throws, since the
+  range markers it looks for cannot be sent there. Plain text and cells
+  work.
+- Commit: `a6787064`.
+
+### How built pages are named (SERVER-06)
+
+A page's file is named from its pathname only: `/` and `/docs/` become an
+`index.html`, `/about?tab=1` becomes `about.html`. Links in redirect pages
+put `.html` before the query (`/about.html?tab=1`) and leave `/` as it is.
+
+- Commit: `592cf785`.
+
+### One file per page; a rendered page beats a redirect page (SERVER-09)
+
+When two paths produce a file of the same name, it is emitted once. If one
+of them is a real page and the other only redirects, the real page is kept.
+Which pages are redirect pages is kept in a private module
+(`redirect-pages.js`), not as a field on the exported `HtmlOutputArtifact`.
+
+- Global context and the build environment are restored and closed whether
+  the build succeeds or fails (SERVER-08).
+- Commit: `ed7da5e0`.
+
+### Virtual elements have `style` (SERVER-12)
+
+Virtual elements now have a `style` object with `getPropertyValue`,
+`setProperty` and `removeProperty`, backed by the `style` attribute, so
+style values from cells (including async ones) reach the server HTML.
+
+- Public API addition: `element.style` on virtual elements, and the
+  `VStyleDeclaration` class exported from `retend-server/v-dom`. It mirrors
+  the browser's API rather than adding a new one.
+- Commit: `ad73493c` (with SERVER-11, 13, 14 and 15).
+
+### Tests
+
+`retend-server` now runs its build tests with `node --test`. Two of them run
+a small Vite build with the plugin, which takes a few hundred milliseconds.
