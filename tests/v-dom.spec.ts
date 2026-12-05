@@ -37,4 +37,49 @@ describe('VDOM node ownership', () => {
     expect(moved.parentNode).toBe(target);
     expect(oldChild.parentNode).toBeNull();
   });
+
+  it('moves a later sibling earlier with after()', () => {
+    const window = new VWindow();
+    const parent = window.document.createElement('div');
+    const a = window.document.createElement('a');
+    const b = window.document.createElement('b');
+    const c = window.document.createElement('i');
+    parent.append(a, b, c);
+
+    a.after(c);
+
+    expect(parent.childNodes).toEqual([a, c, b]);
+    expect(c.parentNode).toBe(parent);
+  });
+
+  it('keeps every node in place when after() is given the node itself', () => {
+    const window = new VWindow();
+    const parent = window.document.createElement('div');
+    const a = window.document.createElement('a');
+    const b = window.document.createElement('b');
+    const c = window.document.createElement('i');
+    parent.append(a, b, c);
+
+    a.after(a, c);
+
+    expect(parent.childNodes).toEqual([a, c, b]);
+    expect(a.parentNode).toBe(parent);
+    expect(c.parentNode).toBe(parent);
+  });
+
+  it('moves nodes with before(), including the node itself', () => {
+    const window = new VWindow();
+    const parent = window.document.createElement('div');
+    const a = window.document.createElement('a');
+    const b = window.document.createElement('b');
+    const c = window.document.createElement('i');
+    parent.append(a, b, c);
+
+    c.before(c, a);
+    expect(parent.childNodes).toEqual([b, c, a]);
+
+    b.before(a);
+    expect(parent.childNodes).toEqual([a, b, c]);
+    expect(a.parentNode).toBe(parent);
+  });
 });

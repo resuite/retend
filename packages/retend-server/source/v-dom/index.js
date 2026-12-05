@@ -50,54 +50,59 @@ export class VNode extends EventTarget {
     );
   }
 
-  /** @param {(string | VNode)[]} nodes */
-  after(...nodes) {
-    if (!this.parentNode || !this.ownerDocument) return;
-    const { ownerDocument, parentNode } = this;
-
+  /**
+   * The nodes to insert for `after()` and `before()`: a fragment gives its
+   * children, a string a text node.
+   *
+   * @param {(string | VNode)[]} nodes
+   * @returns {VNode[]}
+   */
+  #nodesToInsert(nodes) {
+    const { ownerDocument } = this;
     const newNodes = [];
     for (const node of nodes) {
       if (node instanceof VDocumentFragment) {
         newNodes.push(...node.childNodes);
       } else if (node instanceof VNode) {
         newNodes.push(node);
-      } else {
+      } else if (ownerDocument) {
         newNodes.push(ownerDocument.createTextNode(node));
       }
     }
-    parentNode.childNodes.splice(
-      parentNode.childNodes.indexOf(this) + 1,
-      0,
-      ...newNodes
-    );
-    for (const node of newNodes) {
-      node.remove();
-      node.parentNode = this.parentNode;
-    }
+    return newNodes;
+  }
+
+  /** @param {(string | VNode)[]} nodes */
+  after(...nodes) {
+    const parent = this.parentNode;
+    if (!parent || !this.ownerDocument) return;
+    const newNodes = this.#nodesToInsert(nodes);
+    // As in the DOM, the nodes go before the first sibling after this one
+    // that is not itself being moved, once they have all been taken out.
+    let next = this.nextSibling;
+    while (next && newNodes.includes(next)) next = next.nextSibling;
+    for (const node of newNodes) node.remove();
+    const index = next
+      ? parent.childNodes.indexOf(next)
+      : parent.childNodes.length;
+    parent.childNodes.splice(index, 0, ...newNodes);
+    for (const node of newNodes) node.parentNode = parent;
   }
 
   /** @param {(string | VNode)[]} nodes */
   before(...nodes) {
-    if (!this.parentNode || !this.ownerDocument) return;
-    const { ownerDocument, parentNode } = this;
-
-    const newNodes = [];
-    for (const node of nodes) {
-      if (node instanceof VDocumentFragment) {
-        newNodes.push(...node.childNodes);
-      } else if (node instanceof VNode) {
-        newNodes.push(node);
-      } else {
-        newNodes.push(ownerDocument.createTextNode(node));
-      }
-    }
+    const parent = this.parentNode;
+    if (!parent || !this.ownerDocument) return;
+    const newNodes = this.#nodesToInsert(nodes);
+    // As in the DOM, the nodes go after the first sibling before this one
+    // that is not itself being moved, once they have all been taken out.
+    let index = parent.childNodes.indexOf(this) - 1;
+    while (index >= 0 && newNodes.includes(parent.childNodes[index])) index--;
+    const previous = index >= 0 ? parent.childNodes[index] : null;
     for (const node of newNodes) node.remove();
-    parentNode.childNodes.splice(
-      parentNode.childNodes.indexOf(this),
-      0,
-      ...newNodes
-    );
-    for (const node of newNodes) node.parentNode = parentNode;
+    const insertAt = previous ? parent.childNodes.indexOf(previous) + 1 : 0;
+    parent.childNodes.splice(insertAt, 0, ...newNodes);
+    for (const node of newNodes) node.parentNode = parent;
   }
 
   remove() {
