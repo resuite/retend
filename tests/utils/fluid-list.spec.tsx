@@ -1,4 +1,12 @@
-import { Cell, runPendingSetupEffects } from 'retend';
+import type { DOMRenderer } from 'retend-web';
+
+import {
+  Cell,
+  getActiveRenderer,
+  runPendingSetupEffects,
+  setActiveRenderer,
+} from 'retend';
+import { VDOMRenderer, VWindow } from 'retend-server/v-dom';
 import { FluidList } from 'retend-utils/components';
 import { describe, expect, it } from 'vitest';
 
@@ -11,6 +19,37 @@ const nextFrame = () =>
 
 describe('FluidList', () => {
   browserSetup();
+
+  it('adds its styles once to every document it renders into', () => {
+    const items = Cell.source<Box[]>([{ id: 1 }]);
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const template = () => (
+      <FluidList items={items} Template={({ item }) => <b>{item.id}</b>} />
+    );
+    const countStyles = (document: { head: { childNodes: unknown[] } }) =>
+      [...document.head.childNodes].filter(
+        (node) =>
+          (node as Element).getAttribute?.('id') === 'retend-fluid-list-styles'
+      ).length;
+
+    // Two server-rendered pages, each its own document.
+    try {
+      for (let page = 0; page < 2; page++) {
+        const window = new VWindow();
+        const serverRenderer = new VDOMRenderer(window);
+        setActiveRenderer(serverRenderer);
+        serverRenderer.render(template);
+        serverRenderer.render(template);
+        expect(countStyles(window.document as never)).toBe(1);
+      }
+    } finally {
+      setActiveRenderer(renderer);
+    }
+
+    renderer.render(template);
+    renderer.render(template);
+    expect(countStyles(window.document as never)).toBe(1);
+  });
 
   it('continues an interrupted move from where the item was', async () => {
     const items = Cell.source<Box[]>([

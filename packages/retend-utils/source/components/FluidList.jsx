@@ -6,7 +6,9 @@ import { Cell, For, getActiveRenderer } from 'retend';
 
 import { useDerivedValue } from '../hooks/use-derived-value.js';
 
-let stylesAdded = false;
+const FLUID_LIST_STYLES_ID = 'retend-fluid-list-styles';
+/** Documents that already have the list styles. */
+const documentsWithStyles = new WeakSet();
 const FLUID_LIST_STYLES = `
 .retendFluidList {
   --factor: calc(100% + var(--gap));
@@ -190,15 +192,19 @@ export function FluidList(props) {
   // is not required. The styles are added in the render path of the component (as opposed
   // to in the onConnected callback of the observer) so that they can be inlined in the HTML
   // during SSR.
-  if (!stylesAdded) {
-    stylesAdded = true;
-    /** @type {{ host: Window }} */
-    const renderer = getActiveRenderer();
-    const { host: window } = renderer;
-    const document = window.document;
-    const fluidStyles = document.createElement('style');
-    fluidStyles.innerHTML = FLUID_LIST_STYLES;
-    document.head.append(fluidStyles);
+  // Each document gets them once: on the server every page is a new
+  // document, and a hydrated page already has the server's copy.
+  /** @type {{ host: Window }} */
+  const renderer = getActiveRenderer();
+  const document = renderer.host.document;
+  if (!documentsWithStyles.has(document)) {
+    documentsWithStyles.add(document);
+    if (!document.head.querySelector(`#${FLUID_LIST_STYLES_ID}`)) {
+      const fluidStyles = document.createElement('style');
+      fluidStyles.setAttribute('id', FLUID_LIST_STYLES_ID);
+      fluidStyles.innerHTML = FLUID_LIST_STYLES;
+      document.head.append(fluidStyles);
+    }
   }
   const {
     ref = Cell.source(null),
