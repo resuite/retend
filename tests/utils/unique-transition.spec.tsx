@@ -2,7 +2,7 @@ import type { JSX } from 'retend/jsx-runtime';
 
 import { Cell, If, createUnique, runPendingSetupEffects } from 'retend';
 import { UniqueTransition } from 'retend-utils/components';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { browserSetup, render, timeout } from '../setup';
 
@@ -63,5 +63,43 @@ describe('UniqueTransition', () => {
 
     expect(box().hasAttribute('data-transitioning')).toBe(false);
     expect(box().hasAttribute('popover')).toBe(false);
+  });
+
+  it('undoes parent transforms from the outermost in', async () => {
+    const Box = createUnique(() => (
+      <UniqueTransition transitionDuration="2s">
+        <div class="box" style={{ width: '50px', height: '50px' }} />
+      </UniqueTransition>
+    ));
+    const { box, moveToB } = await setUp(Box, (children) => (
+      <div style={{ transform: 'scale(2, 1)' }}>
+        <div style={{ transform: 'rotate(90deg)' }}>{children}</div>
+      </div>
+    ));
+
+    await moveToB();
+    await vi.waitFor(() =>
+      expect(box().hasAttribute('data-transitioning')).toBe(true)
+    );
+
+    const id = box().getAttribute('data-transitioning');
+    let from = '';
+    for (const sheet of window.document.adoptedStyleSheets) {
+      for (const rule of sheet.cssRules) {
+        if (rule instanceof CSSKeyframesRule && rule.name === `animate-${id}`) {
+          from = (rule.cssRules[0] as CSSKeyframeRule).style.transform;
+        }
+      }
+    }
+    const parentPart = new DOMMatrix(
+      from.slice(0, from.indexOf(' translate('))
+    );
+    const expected = new DOMMatrix('scale(2, 1)')
+      .multiply(new DOMMatrix('rotate(90deg)'))
+      .inverse();
+
+    for (const key of ['a', 'b', 'c', 'd'] as const) {
+      expect(parentPart[key]).toBeCloseTo(expected[key]);
+    }
   });
 });

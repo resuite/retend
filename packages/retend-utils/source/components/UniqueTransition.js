@@ -382,7 +382,9 @@ function getParentTransformMatrix(element) {
     const transform = style.transform;
     if (transform && transform !== 'none') {
       const parentMatrix = new DOMMatrix(transform);
-      matrix = matrix.multiply(parentMatrix);
+      // Walking outwards, so each ancestor's transform is applied outside
+      // the ones found so far.
+      matrix = parentMatrix.multiply(matrix);
     }
     parent = parent.parentElement;
   }
