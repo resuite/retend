@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { plugin } from '../index.js';
 import { lint } from './lint.mjs';
 
 /** The lines a rule reports in a piece of code. */
@@ -181,4 +182,34 @@ test('no-inline-object-type reports a parameter once', () => {
     reportedLines('no-inline-object-type', code, { filename: 'sample.ts' }),
     [1, 1]
   );
+});
+
+test('prefer-router-navigation reads paths from string values', () => {
+  const reports = [];
+  const visitors = plugin.rules['prefer-router-navigation'].createOnce({
+    report: (report) => reports.push(report),
+  });
+  const location = {
+    type: 'MemberExpression',
+    computed: false,
+    object: { type: 'Identifier', name: 'window' },
+    property: { type: 'Identifier', name: 'location' },
+  };
+  // Some parsers give no source text (raw) for literals.
+  const assign = (value) => ({
+    type: 'AssignmentExpression',
+    left: {
+      type: 'MemberExpression',
+      computed: false,
+      object: location,
+      property: { type: 'Identifier', name: 'href' },
+    },
+    right: { type: 'Literal', value },
+  });
+
+  visitors.AssignmentExpression(assign('/about'));
+  visitors.AssignmentExpression(assign('//cdn.example.com'));
+  visitors.AssignmentExpression(assign(null));
+
+  assert.equal(reports.length, 1);
 });

@@ -2619,6 +2619,19 @@ const preferBatchSet = {
   },
 };
 
+/**
+ * Whether a literal is a string path on this site: starting with one `/`,
+ * not `//` (another host). Read from the value, as not every parser gives
+ * the source text.
+ */
+function isInternalPath(node) {
+  return (
+    typeof node.value === 'string' &&
+    node.value.startsWith('/') &&
+    !node.value.startsWith('//')
+  );
+}
+
 const preferRouterNavigation = {
   meta: {
     docs: {
@@ -2669,17 +2682,7 @@ const preferRouterNavigation = {
           return;
         }
 
-        if (!node.right.raw.startsWith("'/")) {
-          if (!node.right.raw.startsWith('"/')) {
-            return;
-          }
-        }
-
-        if (node.right.raw.startsWith("'//")) {
-          return;
-        }
-
-        if (node.right.raw.startsWith('"//')) {
+        if (!isInternalPath(node.right)) {
           return;
         }
 
@@ -2718,17 +2721,7 @@ const preferRouterNavigation = {
             return;
           }
 
-          if (!node.arguments[0].raw.startsWith("'/")) {
-            if (!node.arguments[0].raw.startsWith('"/')) {
-              return;
-            }
-          }
-
-          if (node.arguments[0].raw.startsWith("'//")) {
-            return;
-          }
-
-          if (node.arguments[0].raw.startsWith('"//')) {
+          if (!isInternalPath(node.arguments[0])) {
             return;
           }
 
@@ -2751,17 +2744,7 @@ const preferRouterNavigation = {
             return;
           }
 
-          if (!node.arguments[2].raw.startsWith("'/")) {
-            if (!node.arguments[2].raw.startsWith('"/')) {
-              return;
-            }
-          }
-
-          if (node.arguments[2].raw.startsWith("'//")) {
-            return;
-          }
-
-          if (node.arguments[2].raw.startsWith('"//')) {
+          if (!isInternalPath(node.arguments[2])) {
             return;
           }
 
