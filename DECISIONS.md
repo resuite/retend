@@ -208,6 +208,13 @@ added; `<textarea value>` works the same way.
 - Not chosen: fully controlled fields that put back the bound value on every
   keystroke.
 
+### `value` on `<select>` and `<textarea>` in the JSX types
+
+The JSX types now accept `value` on `<select>` and `<textarea>`, which the
+renderer already supported (see WEB-06). Asked for after the FluidList
+playground had to mark the chosen `<option>` with `selected` instead.
+`<textarea>` had the same gap and was fixed with it.
+
 ### Build plugin details
 
 - The Vite plugin leaves `?raw`, `?url`, `?inline` and `?worker` imports of
