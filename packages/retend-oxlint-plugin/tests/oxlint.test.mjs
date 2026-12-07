@@ -131,3 +131,32 @@ test("no-cell-mutation-without-set still reports changing a cell's value", () =>
     [2, 3, 4]
   );
 });
+
+test('props-destructure-first checks every component in a file', () => {
+  const code = `export function A(props) {
+  const { x } = props;
+  return <p>{props.y}{x}</p>;
+}
+export function B(props) {
+  const { x } = props;
+  return <p>{props.y}{x}</p>;
+}
+`;
+  assert.deepEqual(reportedLines('props-destructure-first', code), [3, 7]);
+});
+
+test('component-statement-order checks every component in a file', () => {
+  const code = `import { Cell } from 'retend';
+export function A() {
+  const onClick = () => {};
+  const a = Cell.source(1);
+  return <p onClick={onClick}>{a}</p>;
+}
+export function B() {
+  const onClick = () => {};
+  const b = Cell.source(1);
+  return <p onClick={onClick}>{b}</p>;
+}
+`;
+  assert.deepEqual(reportedLines('component-statement-order', code), [4, 9]);
+});

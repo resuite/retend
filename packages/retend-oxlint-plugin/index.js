@@ -1535,8 +1535,9 @@ const propsDestructureFirst = {
               return true;
             });
 
+            // One report per component; the next component is still checked.
             if (reported) {
-              return;
+              break;
             }
           }
         }
@@ -2073,7 +2074,8 @@ const componentStatementOrder = {
   createOnce(context) {
     return {
       Program(node) {
-        for (const component of getTopLevelJsxComponents(node)) {
+        // One report per component; the next component is still checked.
+        components: for (const component of getTopLevelJsxComponents(node)) {
           if (component.body.type !== 'BlockStatement') {
             continue;
           }
@@ -2133,7 +2135,7 @@ const componentStatementOrder = {
                     node: declaration,
                     messageId: 'unexpected',
                   });
-                  return;
+                  continue components;
                 }
 
                 if (order > lastOrder) {
@@ -2179,7 +2181,7 @@ const componentStatementOrder = {
 
             if (order !== -1 && order < lastOrder) {
               context.report({ node: bodyStatement, messageId: 'unexpected' });
-              return;
+              continue components;
             }
 
             if (order > lastOrder) {
