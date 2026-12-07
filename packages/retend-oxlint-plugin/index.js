@@ -1743,22 +1743,7 @@ const noGetInJsx = {
             parent.type === 'FunctionExpression' ||
             parent.type === 'FunctionDeclaration'
           ) {
-            const fnParent = parent.parent;
-            const isRenderCallback =
-              fnParent?.type === 'CallExpression' &&
-              fnParent.arguments?.includes(parent) &&
-              ((fnParent.callee.type === 'Identifier' &&
-                (fnParent.callee.name === 'For' ||
-                  fnParent.callee.name === 'If' ||
-                  fnParent.callee.name === 'Switch')) ||
-                (fnParent.callee.type === 'MemberExpression' &&
-                  !fnParent.callee.computed &&
-                  fnParent.callee.property.type === 'Identifier' &&
-                  (fnParent.callee.property.name === 'For' ||
-                    fnParent.callee.property.name === 'If' ||
-                    fnParent.callee.property.name === 'Switch')));
-
-            if (!isRenderCallback) {
+            if (!isRenderCallback(parent)) {
               return;
             }
           }
@@ -1777,6 +1762,62 @@ const noGetInJsx = {
     };
   },
 };
+
+/**
+ * Whether a call is one of Retend's control flow helpers, whose callbacks
+ * run while rendering: For, If, Switch or Switch.OnProperty.
+ */
+function isControlFlowCall(node) {
+  if (node?.type !== 'CallExpression') {
+    return false;
+  }
+
+  const { callee } = node;
+  if (callee.type === 'Identifier') {
+    return ['For', 'If', 'Switch'].includes(callee.name);
+  }
+
+  if (
+    callee.type !== 'MemberExpression' ||
+    callee.computed ||
+    callee.property.type !== 'Identifier'
+  ) {
+    return false;
+  }
+
+  if (['For', 'If', 'Switch'].includes(callee.property.name)) {
+    return true;
+  }
+
+  return (
+    callee.property.name === 'OnProperty' &&
+    callee.object.type === 'Identifier' &&
+    callee.object.name === 'Switch'
+  );
+}
+
+/**
+ * Whether a function is a render callback: passed straight to a control flow
+ * helper, or given in the object of cases or branches passed to one
+ * (`If(c, { true, false })`, `Switch(v, { a, b })`).
+ */
+function isRenderCallback(fn) {
+  const parent = fn.parent;
+  if (isControlFlowCall(parent) && parent.arguments.includes(fn)) {
+    return true;
+  }
+
+  if (parent?.type !== 'Property' || parent.value !== fn) {
+    return false;
+  }
+
+  const object = parent.parent;
+  return (
+    object?.type === 'ObjectExpression' &&
+    isControlFlowCall(object.parent) &&
+    object.parent.arguments.includes(object)
+  );
+}
 
 const noDerivedInJsx = {
   meta: {

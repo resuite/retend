@@ -66,3 +66,44 @@ export function Index(props) {
 `;
   assert.deepEqual(reportedLines('no-cell-set-in-derived', code), []);
 });
+
+test('no-get-in-jsx reports .get() in the branches of an object-form If', () => {
+  const code = `import { If } from 'retend';
+export function Greeting(props) {
+  const { show, name } = props;
+  return <div>{If(show, { true: () => name.get(), false: () => 'no' })}</div>;
+}
+`;
+  assert.deepEqual(reportedLines('no-get-in-jsx', code), [4]);
+});
+
+test('no-get-in-jsx reports .get() in Switch and Switch.OnProperty cases', () => {
+  const code = `import { Switch } from 'retend';
+export function Mode(props) {
+  const { mode, value, name } = props;
+  return (
+    <div>
+      {Switch(mode, { a: () => name.get() })}
+      {Switch.OnProperty(value, 'kind', { b: () => name.get() })}
+    </div>
+  );
+}
+`;
+  assert.deepEqual(reportedLines('no-get-in-jsx', code), [6, 7]);
+});
+
+test('no-get-in-jsx still allows .get() in an event handler inside a branch', () => {
+  const code = `import { If } from 'retend';
+export function Toggle(props) {
+  const { show, name } = props;
+  return (
+    <div>
+      {If(show, {
+        true: () => <button onClick={() => console.log(name.get())}>x</button>,
+      })}
+    </div>
+  );
+}
+`;
+  assert.deepEqual(reportedLines('no-get-in-jsx', code), []);
+});
