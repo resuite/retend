@@ -28,3 +28,41 @@ export function List(props) {
 `;
   assert.deepEqual(reportedLines('no-derived-in-jsx', code), [5]);
 });
+
+test('no-get-in-jsx allows get(key) on maps and search params', () => {
+  const code = `export function Item(props) {
+  const { names, params } = props;
+  return <p>{names.get('a')}{params.get('q')}</p>;
+}
+`;
+  assert.deepEqual(reportedLines('no-get-in-jsx', code), []);
+});
+
+test('no-get-in-derived-async allows get(key) on maps and search params', () => {
+  const code = `import { Cell } from 'retend';
+export function Results(props) {
+  const { params, id } = props;
+  const data = Cell.derivedAsync(async (get) => {
+    const query = params.get('q');
+    return get(id) + query;
+  });
+  return <p>{data}</p>;
+}
+`;
+  assert.deepEqual(reportedLines('no-get-in-derived-async', code), []);
+});
+
+test('no-cell-set-in-derived allows building a map inside a derived cell', () => {
+  const code = `import { Cell } from 'retend';
+export function Index(props) {
+  const { list } = props;
+  const byId = Cell.derived(() => {
+    const map = new Map();
+    for (const item of list.get()) map.set(item.id, item);
+    return map;
+  });
+  return <p>{byId}</p>;
+}
+`;
+  assert.deepEqual(reportedLines('no-cell-set-in-derived', code), []);
+});

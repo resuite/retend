@@ -1709,6 +1709,12 @@ const noGetInJsx = {
           return;
         }
 
+        // A cell's get() takes no argument; Map, URLSearchParams and
+        // Headers take one.
+        if (node.arguments.length > 0) {
+          return;
+        }
+
         let parent = node.parent;
         while (parent) {
           if (
@@ -2230,6 +2236,7 @@ const noGetInDerivedAsync = {
         walkOwnBody(callback.body, (current) => {
           if (
             current.type === 'CallExpression' &&
+            current.arguments.length === 0 &&
             current.callee.type === 'MemberExpression' &&
             !current.callee.computed &&
             current.callee.property.type === 'Identifier' &&
@@ -2736,6 +2743,12 @@ const noCellSetInDerived = {
           }
 
           if (current.callee.property.name !== 'set') {
+            return true;
+          }
+
+          // A cell's set() takes one value; Map and URLSearchParams take a
+          // key and a value.
+          if (current.arguments.length !== 1) {
             return true;
           }
 
