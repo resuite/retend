@@ -107,3 +107,27 @@ export function Toggle(props) {
 `;
   assert.deepEqual(reportedLines('no-get-in-jsx', code), []);
 });
+
+test("no-cell-mutation-without-set allows a cell's value as a key", () => {
+  const code = `export function bump(counts, key) {
+  counts[key.get()] = 1;
+  counts[key.get()]++;
+  delete counts[key.get()];
+  counts[key.get()].push(1);
+}
+`;
+  assert.deepEqual(reportedLines('no-cell-mutation-without-set', code), []);
+});
+
+test("no-cell-mutation-without-set still reports changing a cell's value", () => {
+  const code = `export function change(items) {
+  items.get()[0] = 1;
+  items.get().list.push(2);
+  items.get().filter(Boolean)[0].done = true;
+}
+`;
+  assert.deepEqual(
+    reportedLines('no-cell-mutation-without-set', code),
+    [2, 3, 4]
+  );
+});

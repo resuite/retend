@@ -841,20 +841,39 @@ function isCellGetCall(node) {
   return node.callee.property.name === 'get';
 }
 
-function containsCellGetCall(root) {
-  let found = false;
-  const expression = unwrapExpression(root);
+/**
+ * Whether an assignment or mutation target is reached through the value of a
+ * cell's `.get()`: `items.get()[0]`, `items.get().list.push(...)`. Keys and
+ * arguments along the way are not part of the target, so `obj[key.get()]`
+ * is not.
+ */
+function isReachedThroughCellGet(node) {
+  let current = unwrapExpression(node);
 
-  walkTree(expression, (current) => {
+  while (current) {
     if (isCellGetCall(current)) {
-      found = true;
-      return false;
+      return true;
     }
 
-    return true;
-  });
+    if (current.type === 'MemberExpression') {
+      current = unwrapExpression(current.object);
+      continue;
+    }
 
-  return found;
+    // A method's result, such as items.get().filter(...), can hold the
+    // cell's own objects.
+    if (
+      current.type === 'CallExpression' &&
+      current.callee.type === 'MemberExpression'
+    ) {
+      current = unwrapExpression(current.callee.object);
+      continue;
+    }
+
+    return false;
+  }
+
+  return false;
 }
 
 const requireSubmitPrevent = {
@@ -961,7 +980,7 @@ const noCellMutationWithoutSet = {
   createOnce(context) {
     return {
       AssignmentExpression(node) {
-        if (!containsCellGetCall(node.left)) {
+        if (!isReachedThroughCellGet(node.left)) {
           return;
         }
         context.report({ node: node.left, messageId: 'unexpected' });
@@ -983,7 +1002,7 @@ const noCellMutationWithoutSet = {
           return;
         }
 
-        if (!containsCellGetCall(node.callee.object)) {
+        if (!isReachedThroughCellGet(node.callee.object)) {
           return;
         }
         context.report({ node: node.callee.property, messageId: 'unexpected' });
@@ -993,13 +1012,13 @@ const noCellMutationWithoutSet = {
           return;
         }
 
-        if (!containsCellGetCall(node.argument)) {
+        if (!isReachedThroughCellGet(node.argument)) {
           return;
         }
         context.report({ node, messageId: 'unexpected' });
       },
       UpdateExpression(node) {
-        if (!containsCellGetCall(node.argument)) {
+        if (!isReachedThroughCellGet(node.argument)) {
           return;
         }
         context.report({ node, messageId: 'unexpected' });
