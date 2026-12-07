@@ -387,3 +387,45 @@ name anyway; the commit's test covers the case that did fail, a duration of
 `experiments/fluid-list-playground` is a page for trying `FluidList` by hand:
 every option, add, remove and reorder, an interrupted move and rapid changes.
 Run it with `pnpm --filter fluid-list-playground dev`.
+
+## Oxlint plugin
+
+### `no-derived-in-jsx` checks returns only in components (OXLINT-01)
+
+What a component returns is rendered, so a `Cell.derived()` made there is
+reported like one in JSX. A component here is a top-level function with a
+capitalised name. Hooks and helpers returning a derived cell are not
+reported.
+
+- Not chosen: dropping the return check. A component returning
+  `For(items, (item) => { const x = Cell.derived(...); ... })` would no
+  longer be checked.
+- Commit: `60316439`.
+
+### Kept as they are
+
+- `prefer-onconnected-for-ref-dom-use` (OXLINT-07): every `Cell.source(null)`
+  in a component is still treated as a DOM ref. State that starts as `null`
+  and is read in `onSetup` is better modelled another way, so the report
+  stands.
+- `no-templated-class` (OXLINT-08): any `+` in a `class` value is still
+  reported, including in conditions such as `index + 1 === total`. Work that
+  out in the component, outside the JSX, and pass the result.
+
+### Other changes in reports
+
+- A two-argument `.set()` and a `.get()` with an argument are no longer
+  taken for cell calls (OXLINT-02, `652b53a2`).
+- `no-inline-object-type` now also reports inline object types in function
+  type parameters, such as `(props: { id: string }) => ...`, which the same
+  skip had hidden (OXLINT-06, `4b440d6c`).
+- Over docs, devtools, experiments, tests and retend-utils, the recommended
+  rules reported 508 problems before these fixes and 509 after: two
+  `no-derived-in-jsx` reports on hooks are gone, and three
+  `no-inline-object-type` reports are new.
+
+### Tests
+
+The plugin's new tests (`tests/oxlint.test.mjs`) run oxlint itself with
+one rule on a short piece of code, through `tests/lint.mjs`. The older tests
+build syntax trees by hand, which can differ from what oxlint gives the rules.
