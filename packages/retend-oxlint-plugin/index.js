@@ -1834,11 +1834,22 @@ const noDerivedInJsx = {
       }
     };
 
+    /** Top-level PascalCase functions of the file being linted. */
+    let components = new Set();
+
     return {
+      Program(node) {
+        components = new Set(getTopLevelFunctions(node, true));
+      },
       JSXExpressionContainer(node) {
         reportInlineDerived(node.expression);
       },
+      // What a component returns is rendered, like a JSX expression. A hook
+      // or helper returning a derived cell is how they are meant to work.
       ReturnStatement(node) {
+        if (!components.has(getContainingFunction(node))) {
+          return;
+        }
         reportInlineDerived(node.argument);
       },
     };
