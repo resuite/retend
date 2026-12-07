@@ -1334,6 +1334,15 @@ const noModuleJsx = {
   },
 };
 
+/**
+ * Whether a parameter, or a parameter's default, belongs to a function that
+ * no-inline-object-type checks the parameters of.
+ */
+function isCheckedParam(node) {
+  const param = node.parent?.type === 'AssignmentPattern' ? node.parent : node;
+  return isFunctionNode(param.parent) && param.parent.params.includes(param);
+}
+
 const noInlineObjectType = {
   meta: {
     docs: {
@@ -1394,11 +1403,15 @@ const noInlineObjectType = {
           parent = parent.parent;
         }
 
+        // Parameters of functions with a body are reported by checkParam.
+        // Other annotated names, such as variables and the parameters of
+        // declared functions, are reported here.
         if (node.parent?.type === 'TSTypeAnnotation') {
           const owner = node.parent.parent;
           if (
-            owner?.type === 'Identifier' ||
-            owner?.type === 'AssignmentPattern'
+            (owner?.type === 'Identifier' ||
+              owner?.type === 'AssignmentPattern') &&
+            isCheckedParam(owner)
           ) {
             return;
           }

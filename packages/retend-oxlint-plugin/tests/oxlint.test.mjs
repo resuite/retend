@@ -160,3 +160,25 @@ export function B() {
 `;
   assert.deepEqual(reportedLines('component-statement-order', code), [4, 9]);
 });
+
+test('no-inline-object-type reports variables and declared function parameters', () => {
+  const code = `export const point: { x: number } = { x: 1 };
+declare function move(to: { x: number }): void;
+export { move };
+`;
+  assert.deepEqual(
+    reportedLines('no-inline-object-type', code, { filename: 'sample.ts' }),
+    [1, 2]
+  );
+});
+
+test('no-inline-object-type reports a parameter once', () => {
+  const code = `export function move(to: { x: number }, by: { y: number } = { y: 1 }) {
+  return [to, by];
+}
+`;
+  assert.deepEqual(
+    reportedLines('no-inline-object-type', code, { filename: 'sample.ts' }),
+    [1, 1]
+  );
+});
