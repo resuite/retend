@@ -62,7 +62,9 @@ export function InspectorPropValue(props: InspectorPropValueProps) {
   }
 
   let nextSeen = seen;
-  if (value instanceof Object) {
+  // Objects without a prototype, such as Object.create(null), are objects
+  // too, and can refer back to themselves.
+  if (typeof value === 'object' || typeof value === 'function') {
     if (seen.includes(value)) {
       return (
         <span class={[classes.propValue, classes.propObject]}>[Circular]</span>
@@ -130,7 +132,8 @@ export function InspectorPropValue(props: InspectorPropValueProps) {
 
   let constructorName = 'Object';
   const constructorValue = Reflect.get(value as object, 'constructor');
-  if (constructorValue) {
+  // A prop can be named constructor and hold anything.
+  if (typeof constructorValue === 'function') {
     const constructorNameValue = Reflect.get(
       constructorValue as object,
       'name'

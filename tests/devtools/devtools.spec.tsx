@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ComponentTreeNode } from '@/core/devtools-renderer';
 
+import { InspectorPropValue } from '@/components/InspectorPropValue';
 import { DevToolsDOMRenderer } from '@/core/devtools-renderer';
 import { copyComponentScreenshot } from '@/utils/copyComponentScreenshot';
 
@@ -90,5 +91,20 @@ describe('DevTools', () => {
     } finally {
       DOMRenderer.prototype.handleComponent = handleComponent;
     }
+  });
+
+  it('shows props that refer back to themselves or have no prototype', () => {
+    const renderer = useDevRenderer();
+    const bare = Object.create(null);
+    bare.self = bare;
+    const element = renderer.render(() => (
+      <div>
+        <InspectorPropValue value={bare} />
+        <InspectorPropValue value={{ constructor: 5, name: 'x' }} />
+      </div>
+    )) as HTMLElement;
+
+    expect(element.textContent).toContain('[Circular]');
+    expect(element.textContent).toContain('"x"');
   });
 });
