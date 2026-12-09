@@ -63,19 +63,65 @@ export async function initializeGit(projectDir) {
 }
 
 /**
- * @param {string | undefined} projectDir
+ * An error the CLI shows as a plain message, without a stack trace.
+ */
+export class ProjectSetupError extends Error {
+  name = 'ProjectSetupError';
+}
+
+/**
+ * Checks that the project can be created at `projectDir`: either nothing is
+ * there yet, or an empty folder is. Anything else is left alone.
+ *
+ * @param {string} projectDir
+ * @returns {Promise<boolean>} Whether the folder still has to be created.
+ */
+export async function checkProjectDir(projectDir) {
+  const name = path.basename(projectDir);
+  let stats;
+  try {
+    stats = await fs.stat(projectDir);
+  } catch {
+    return true;
+  }
+  if (!stats.isDirectory()) {
+    throw new ProjectSetupError(
+      `${name} already exists and is not a folder. Choose another name.`
+    );
+  }
+  if ((await fs.readdir(projectDir)).length > 0) {
+    throw new ProjectSetupError(
+      `The folder ${name} already exists and is not empty. Choose another name or remove it first.`
+    );
+  }
+  return false;
+}
+
+/**
+ * Removes what a failed run created: the whole folder if the run created it,
+ * otherwise only what it put in the (until then empty) folder.
+ *
+ * @param {string} projectDir
+ * @param {{ createdFolder: boolean }} options
  * @returns {Promise<void>}
  */
-export async function cleanupProject(projectDir) {
-  if (projectDir) {
-    try {
+export async function cleanupProject(projectDir, options) {
+  try {
+    if (options.createdFolder) {
       await fs.rm(projectDir, { recursive: true, force: true });
-      console.log(
-        chalk.yellow('Cleaned up partially created project directory.')
-      );
-    } catch (error) {
-      console.error(chalk.red('Failed to clean up project directory:'), error);
+    } else {
+      for (const entry of await fs.readdir(projectDir)) {
+        await fs.rm(path.join(projectDir, entry), {
+          recursive: true,
+          force: true,
+        });
+      }
     }
+    console.log(
+      chalk.yellow('Cleaned up partially created project directory.')
+    );
+  } catch (error) {
+    console.error(chalk.red('Failed to clean up project directory:'), error);
   }
 }
 

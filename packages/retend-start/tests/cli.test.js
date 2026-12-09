@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -11,6 +19,7 @@ import { createProjectStructure } from '../source/generation.js';
 import * as lifecycle from '../source/lifecycle.js';
 
 const packageRoot = fileURLToPath(new URL('..', import.meta.url));
+const cliPath = path.join(packageRoot, 'index.js');
 
 /** @param {(dir: string) => Promise<void>} fn */
 async function inTempDir(fn) {
@@ -33,6 +42,15 @@ async function readGeneratedPackage(dir, answers) {
     {}
   );
   return JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8'));
+}
+
+/** Runs the CLI in a folder and returns its exit code and output. */
+function runCli(cwd, ...args) {
+  const result = spawnSync(process.execPath, [cliPath, ...args], {
+    cwd,
+    encoding: 'utf8',
+  });
+  return { code: result.status, output: result.stdout + result.stderr };
 }
 
 test('web projects do not depend on retend-gpui', async () => {
@@ -74,5 +92,33 @@ test('copies the AI docs when the CLI is installed in a path with spaces', async
 
     assert.equal(result.status, 0, result.stderr);
     await stat(path.join(project, 'AGENT.md'));
+  });
+});
+
+test('stops without touching a folder of the same name that is not empty', async () => {
+  await inTempDir(async (dir) => {
+    await mkdir(path.join(dir, 'taken'));
+    await writeFile(path.join(dir, 'taken', 'keep.txt'), 'mine');
+
+    const { code, output } = runCli(dir, '--default', 'taken');
+
+    assert.equal(code, 1);
+    assert.match(output, /already exists and is not empty/);
+    assert.equal(
+      await readFile(path.join(dir, 'taken', 'keep.txt'), 'utf8'),
+      'mine'
+    );
+  });
+});
+
+test('stops without touching a file of the same name', async () => {
+  await inTempDir(async (dir) => {
+    await writeFile(path.join(dir, 'taken'), 'mine');
+
+    const { code, output } = runCli(dir, '--default', 'taken');
+
+    assert.equal(code, 1);
+    assert.match(output, /already exists and is not a folder/);
+    assert.equal(await readFile(path.join(dir, 'taken'), 'utf8'), 'mine');
   });
 });
