@@ -67,34 +67,55 @@ export const questions = [
   },
 ];
 
-export function parseArgs() {
+/**
+ * Reads `--key=value` and `--flag` options, and the bare words between them.
+ * `--commit` also takes the word after it as its value, so that word is not
+ * a bare word.
+ *
+ * @param {string[]} [argv]
+ * @returns {{ options: Record<string, any>, positionals: string[] }}
+ */
+export function parseArgs(argv = args) {
   /** @type {Record<string, any>} */
   const options = {};
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
+  /** @type {string[]} */
+  const positionals = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
     if (arg.startsWith('--')) {
       const [key, value] = arg.slice(2).split('=');
       if (value) {
         options[key] = value;
       } else if (
         key === 'commit' &&
-        args[i + 1] &&
-        !args[i + 1].startsWith('-')
+        argv[i + 1] &&
+        !argv[i + 1].startsWith('-')
       ) {
-        options[key] = args[i + 1];
+        options[key] = argv[i + 1];
         i++;
       } else {
         options[key] = true;
       }
+    } else if (!arg.startsWith('-')) {
+      positionals.push(arg);
     }
   }
-  return options;
+  return { options, positionals };
 }
 
-export async function collectAnswers() {
-  const cliOptions = parseArgs();
+/**
+ * @param {string[]} [argv]
+ */
+export async function collectAnswers(argv = args) {
+  const { options: cliOptions, positionals } = parseArgs(argv);
   if (cliOptions.template && !cliOptions.target) {
     cliOptions.target = cliOptions.template;
+  }
+  // `--name` is the explicit option, so it wins over a bare name. A `--name`
+  // with no value counts as not given.
+  if (typeof cliOptions.name !== 'string') {
+    delete cliOptions.name;
+    if (positionals[0]) cliOptions.name = positionals[0];
   }
   /** @type {Record<string, any>} */
   const answers = {};
@@ -108,11 +129,8 @@ export async function collectAnswers() {
         answers[q.name] = q.default;
       }
     }
-
-    const projectName = args.find((arg) => !arg.startsWith('-'));
-    answers.projectName = projectName || 'my-app';
   } else {
-    let questionsToAsk = questions.filter((q) => {
+    const questionsToAsk = questions.filter((q) => {
       if (q.argKey && q.argKey in cliOptions) {
         const value = cliOptions[q.argKey];
         answers[q.name] = q.processArg ? q.processArg(value) : value;
@@ -120,12 +138,6 @@ export async function collectAnswers() {
       }
       return true;
     });
-
-    const projectName = args.find((arg) => !arg.startsWith('-'));
-    if (projectName) {
-      answers.projectName = projectName;
-      questionsToAsk = questionsToAsk.filter((q) => q.name !== 'projectName');
-    }
 
     if (questionsToAsk.length > 0) {
       const prompt = createPromptModule({ output: process.stdout });

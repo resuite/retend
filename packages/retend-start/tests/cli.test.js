@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createProjectStructure } from '../source/generation.js';
 import * as lifecycle from '../source/lifecycle.js';
+import { collectAnswers } from '../source/prompts.js';
 
 const packageRoot = fileURLToPath(new URL('..', import.meta.url));
 const cliPath = path.join(packageRoot, 'index.js');
@@ -121,4 +122,28 @@ test('stops without touching a file of the same name', async () => {
     assert.match(output, /already exists and is not a folder/);
     assert.equal(await readFile(path.join(dir, 'taken'), 'utf8'), 'mine');
   });
+});
+
+test('uses --name with --default', async () => {
+  const { answers } = await collectAnswers(['--default', '--name=foo']);
+  assert.equal(answers.projectName, 'foo');
+});
+
+test('does not take the value of --commit for the project name', async () => {
+  const { answers, cliOptions } = await collectAnswers([
+    '--default',
+    '--commit',
+    'abc123',
+  ]);
+  assert.equal(answers.projectName, 'my-app');
+  assert.equal(cliOptions.commit, 'abc123');
+});
+
+test('prefers --name over a bare name', async () => {
+  const { answers } = await collectAnswers([
+    'bare',
+    '--name=flag',
+    '--default',
+  ]);
+  assert.equal(answers.projectName, 'flag');
 });
