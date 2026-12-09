@@ -167,3 +167,18 @@ test('gives GPUI apps whose name starts with a digit a valid identifier', async 
     assert.equal(identifier, 'dev.retend.app-2048');
   });
 });
+
+test('gives only TypeScript GPUI projects a typecheck script', async () => {
+  await inTempDir(async (dir) => {
+    const js = await readGeneratedPackage(path.join(dir, 'js'), {
+      target: 'gpui',
+      language: 'JavaScript',
+    });
+    const ts = await readGeneratedPackage(path.join(dir, 'ts'), {
+      target: 'gpui',
+      language: 'TypeScript',
+    });
+    assert.equal(js.scripts.typecheck, undefined);
+    assert.equal(ts.scripts.typecheck, 'tsc --noEmit');
+  });
+});

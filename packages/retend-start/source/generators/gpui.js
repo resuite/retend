@@ -323,10 +323,10 @@ async function createPackageJson(projectDir, answers, cliOptions) {
     private: true,
     version: '0.0.0',
     type: 'module',
+    /** @type {Record<string, string>} */
     scripts: {
       dev: 'retend-gpui dev',
       build: 'vite build',
-      typecheck: 'tsc --noEmit',
       lint: 'oxlint .',
     },
     dependencies: getRetendDependencies(cliOptions.commit),
@@ -340,6 +340,8 @@ async function createPackageJson(projectDir, answers, cliOptions) {
   };
 
   if (answers.language === 'TypeScript') {
+    // Only TypeScript projects have TypeScript to check with.
+    content.scripts.typecheck = 'tsc --noEmit';
     content.devDependencies.typescript = CONFIG.devDependencies.typescript;
     content.devDependencies[isBun ? '@types/bun' : '@types/node'] = 'latest';
   }
