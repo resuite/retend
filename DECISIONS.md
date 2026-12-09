@@ -436,3 +436,62 @@ reported.
 The plugin's new tests (`tests/oxlint.test.mjs`) run oxlint itself with
 one rule on a short piece of code, through `tests/lint.mjs`. The older tests
 build syntax trees by hand, which can differ from what oxlint gives the rules.
+
+## Scaffolding CLI
+
+### The CLI never deletes what it did not create (START-04)
+
+If a folder that is not empty, or a file, already has the project's name,
+the CLI stops with an error before writing anything. An empty folder can be
+used; if the run then fails, only what it put in the folder is removed, and
+the folder stays. A folder the run created is removed on failure. Failures
+and cancelling exit with code 1.
+
+- Not chosen: asking whether to overwrite, like `create-vite`. It would add a
+  prompt and an `--overwrite` flag for `--default` runs.
+- Commit: `dbac8b95`.
+
+### `--name` wins over a bare name (START-05)
+
+When both are given, `--name=foo` is used. The word after `--commit` is that
+option's value, never the project name.
+
+- Commit: `02e2dff7`.
+
+### GPUI identifiers for names starting with a digit (START-06)
+
+A project name that does not start with a letter gets an `app-` prefix in
+the app identifier only: `2048` becomes `dev.retend.app-2048`. Its folder and
+package name stay `2048`.
+
+- Not chosen: refusing such names for GPUI projects.
+- Commit: `4b9dec07`.
+
+## DevTools
+
+### Screenshots are cropped, not wrapped (DEVTOOLS-01)
+
+A component whose output is several nodes, or a range such as an `If`'s, is
+captured by drawing its parent and cropping to the area from its first node
+to its last. Nothing on the page moves. Anything the parent draws behind the
+component shows in the picture.
+
+- Not chosen: moving the whole range into a wrapper and back, which still
+  moves live content while the picture is taken.
+- Commit: `4a4fc668`.
+
+### Picking takes the nearest component, wherever its box is (DEVTOOLS-04)
+
+Picking used to stop at the first ancestor whose box did not contain the
+cursor. It now takes the nearest ancestor a component rendered, so
+`display: contents` containers and overlays outside their parent's box
+work.
+
+- Commit: `bf73acff`.
+
+### Tests
+
+DevTools had no tests. Its tests live in `tests/devtools/` in the browser
+suite, which now resolves DevTools' `@/` imports. The hot-update test
+simulates development mode by giving every component a hot-reload boundary,
+since the test build cannot switch the development flag on.
