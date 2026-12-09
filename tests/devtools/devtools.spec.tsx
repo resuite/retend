@@ -1,7 +1,11 @@
+import { runPendingSetupEffects, setActiveRenderer } from 'retend';
+import { DOMRenderer } from 'retend-web';
+import { hotReloadModule, withHMRBoundaries } from 'retend-web/plugins/hmr';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ComponentTreeNode } from '@/core/devtools-renderer';
 
+import { DevToolsDOMRenderer } from '@/core/devtools-renderer';
 import { copyComponentScreenshot } from '@/utils/copyComponentScreenshot';
 
 import { browserSetup } from '../setup';
@@ -9,6 +13,13 @@ import { browserSetup } from '../setup';
 const treeNode = (name: string, output?: Node | Node[]): ComponentTreeNode => {
   const component = { [name]: () => null }[name];
   return { component, output } as ComponentTreeNode;
+};
+
+/** A renderer of the kind DevTools installs, made active for the test. */
+const useDevRenderer = () => {
+  const renderer = new DevToolsDOMRenderer(window);
+  setActiveRenderer(renderer);
+  return renderer;
 };
 
 describe('DevTools', () => {
@@ -42,6 +53,42 @@ describe('DevTools', () => {
       expect(image.height).toBe(Math.round(40 * ratio));
     } finally {
       write.mockRestore();
+    }
+  });
+
+  it('follows a component through a hot update', async () => {
+    const renderer = useDevRenderer();
+    // As in development, every component gets a hot-reload boundary.
+    const handleComponent = DOMRenderer.prototype.handleComponent;
+    DOMRenderer.prototype.handleComponent = function (tag, props, _, fileData) {
+      return withHMRBoundaries(tag, props, fileData, this);
+    };
+    try {
+      function Panel() {
+        return <b>old</b>;
+      }
+      function NextPanel() {
+        return <b>new</b>;
+      }
+      const page = renderer.render(() => (
+        <div>
+          <Panel />
+        </div>
+      )) as HTMLElement;
+      document.body.append(page);
+      await runPendingSetupEffects();
+      const node = renderer.outputs.get(page.querySelector('b') as Node);
+      expect(node?.component).toBe(Panel);
+
+      await hotReloadModule({ default: NextPanel }, { default: Panel });
+
+      const updated = page.querySelector('b') as HTMLElement;
+      expect(updated.textContent).toBe('new');
+      expect(renderer.outputs.get(updated)).toBe(node);
+      expect(node?.output).toContain(updated);
+      expect(node?.component).toBe(NextPanel);
+    } finally {
+      DOMRenderer.prototype.handleComponent = handleComponent;
     }
   });
 });
