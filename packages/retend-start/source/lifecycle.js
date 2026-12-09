@@ -24,9 +24,21 @@ export function checkNodeVersion() {
  * @returns {void}
  */
 export function formatProject(projectDir) {
+  const { file, args } = getFormatCommand(projectDir);
+  execFileSync(file, args, { stdio: 'ignore' });
+}
+
+/**
+ * The command that formats a new project. oxfmt's bin is a Node script, which
+ * Windows cannot run by itself, so it is run through Node.
+ *
+ * @param {string} projectDir
+ * @returns {{ file: string, args: string[] }}
+ */
+export function getFormatCommand(projectDir) {
   const packageDir = path.dirname(require.resolve('oxfmt/package.json'));
   const oxfmtBin = path.join(packageDir, 'bin/oxfmt');
-  execFileSync(oxfmtBin, ['--write', projectDir], { stdio: 'ignore' });
+  return { file: process.execPath, args: [oxfmtBin, '--write', projectDir] };
 }
 
 /**
