@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { cp, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { createProjectStructure } from '../source/generation.js';
 import * as lifecycle from '../source/lifecycle.js';
+
+const packageRoot = fileURLToPath(new URL('..', import.meta.url));
 
 /** @param {(dir: string) => Promise<void>} fn */
 async function inTempDir(fn) {
@@ -48,4 +52,27 @@ test('formats the new project by running oxfmt through Node', () => {
   assert.equal(file, process.execPath);
   assert.match(args[0], /oxfmt[\\/]bin[\\/]oxfmt$/);
   assert.deepEqual(args.slice(1), ['--write', '/some/project']);
+});
+
+test('copies the AI docs when the CLI is installed in a path with spaces', async () => {
+  await inTempDir(async (dir) => {
+    const installed = path.join(dir, 'with space', 'retend-start');
+    for (const entry of ['source', 'docs', 'package.json', 'config.json']) {
+      await cp(path.join(packageRoot, entry), path.join(installed, entry), {
+        recursive: true,
+      });
+    }
+    const project = path.join(dir, 'project');
+    await mkdir(project);
+    const shared = path.join(installed, 'source/generators/shared.js');
+    const script = `import(${JSON.stringify(
+      new URL(`file://${shared}`).href
+    )}).then((m) => m.createDocsFiles(${JSON.stringify(project)}, true, 'web'))`;
+    const result = spawnSync(process.execPath, ['-e', script], {
+      encoding: 'utf8',
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    await stat(path.join(project, 'AGENT.md'));
+  });
 });
