@@ -7,11 +7,13 @@ import type { ComponentTreeNode } from '@/core/devtools-renderer';
 
 import { InspectorPropValue } from '@/components/InspectorPropValue';
 import { DevToolsDOMRenderer } from '@/core/devtools-renderer';
+import { DevToolsRendererScope } from '@/core/DevToolsRendererScope';
+import { useComponentTreeSearch } from '@/hooks/useComponentTreeSearch';
 import { matchToComponentNode } from '@/utils/componentMatching';
 import { copyComponentScreenshot } from '@/utils/copyComponentScreenshot';
 import { resolveComponentName } from '@/utils/sourceMapUtils';
 
-import { browserSetup } from '../setup';
+import { browserSetup, timeout } from '../setup';
 
 const treeNode = (name: string, output?: Node | Node[]): ComponentTreeNode => {
   const component = { [name]: () => null }[name];
@@ -208,5 +210,35 @@ describe('DevTools', () => {
         fetch.mockRestore();
       }
     });
+  });
+
+  it('updates search results when a component mounts during a search', async () => {
+    const renderer = useDevRenderer();
+    const root = treeNode('App');
+    renderer.attachTreeNode(root, undefined);
+    renderer.nameCache.set(root, 'App');
+    let search!: ReturnType<typeof useComponentTreeSearch>;
+    const Search = () => {
+      search = useComponentTreeSearch({
+        roots: renderer.rootNodes,
+        getNodeChildren: (node) => renderer.getNodeChildren(node),
+      });
+      return <p />;
+    };
+    renderer.render(() => (
+      <DevToolsRendererScope.Provider value={renderer}>
+        <Search />
+      </DevToolsRendererScope.Provider>
+    ));
+
+    search.searchQuery.set('panel');
+    await timeout(150);
+    expect(search.matchCount.get()).toBe(0);
+
+    const panel = treeNode('Panel');
+    renderer.nameCache.set(panel, 'Panel');
+    renderer.attachTreeNode(panel, root);
+    await vi.waitFor(() => expect(search.matchCount.get()).toBe(1));
+    expect(search.visibleNodes.get().has(panel)).toBe(true);
   });
 });
