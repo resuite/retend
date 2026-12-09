@@ -7,6 +7,7 @@ import type { ComponentTreeNode } from '@/core/devtools-renderer';
 
 import { InspectorPropValue } from '@/components/InspectorPropValue';
 import { DevToolsDOMRenderer } from '@/core/devtools-renderer';
+import { matchToComponentNode } from '@/utils/componentMatching';
 import { copyComponentScreenshot } from '@/utils/copyComponentScreenshot';
 
 import { browserSetup } from '../setup';
@@ -106,5 +107,36 @@ describe('DevTools', () => {
 
     expect(element.textContent).toContain('[Circular]');
     expect(element.textContent).toContain('"x"');
+  });
+
+  it('picks components through display: contents and positioned overlays', () => {
+    const renderer = useDevRenderer();
+    const node = treeNode('Owner');
+    const owner = document.createElement('div');
+    owner.style.cssText = 'display: contents;';
+    const inside = document.createElement('button');
+    inside.textContent = 'inside';
+    owner.append(inside);
+
+    const box = document.createElement('div');
+    box.style.cssText = 'position: relative; width: 50px; height: 50px;';
+    const overlay = document.createElement('div');
+    overlay.style.cssText =
+      'position: absolute; left: 200px; top: 0; width: 40px; height: 40px;';
+    box.append(overlay);
+    document.body.append(owner, box);
+    renderer.outputs.set(owner, node);
+    renderer.outputs.set(box, node);
+
+    for (const target of [inside, overlay]) {
+      const rect = target.getBoundingClientRect();
+      const options = {
+        target,
+        devRenderer: renderer,
+        cursorX: rect.left + rect.width / 2,
+        cursorY: rect.top + rect.height / 2,
+      } as Parameters<typeof matchToComponentNode>[0];
+      expect(matchToComponentNode(options)).toBe(node);
+    }
   });
 });

@@ -60,12 +60,7 @@ export function PickerButton() {
       }
 
       devRenderer.pickerHoveredElement.set(target);
-      const matchedNode = matchToComponentNode({
-        target,
-        cursorX: event.clientX,
-        cursorY: event.clientY,
-        devRenderer,
-      });
+      const matchedNode = matchToComponentNode({ target, devRenderer });
       if (matchedNode !== devRenderer.hoveredNode.get()) {
         devRenderer.hoveredNode.set(matchedNode);
       }
