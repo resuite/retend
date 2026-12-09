@@ -147,3 +147,23 @@ test('prefers --name over a bare name', async () => {
   ]);
   assert.equal(answers.projectName, 'flag');
 });
+
+test('gives GPUI apps whose name starts with a digit a valid identifier', async () => {
+  await inTempDir(async (dir) => {
+    await createProjectStructure(
+      dir,
+      {
+        projectName: '2048',
+        target: 'gpui',
+        language: 'TypeScript',
+        includeDocs: false,
+      },
+      {}
+    );
+    const config = await readFile(path.join(dir, 'vite.config.ts'), 'utf8');
+    const identifier = config.match(/identifier:\s*'([^']+)'/)?.[1];
+    // The rule retend-gpui checks identifiers against.
+    assert.match(identifier ?? '', /^[a-zA-Z][\w-]*(\.[a-zA-Z][\w-]*)+$/);
+    assert.equal(identifier, 'dev.retend.app-2048');
+  });
+});

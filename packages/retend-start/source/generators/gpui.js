@@ -31,6 +31,21 @@ function toDisplayName(projectName) {
 }
 
 /**
+ * The app's reverse-DNS identifier. Each part must start with a letter, so a
+ * name starting with a digit or hyphen, such as `2048`, gets an `app-`
+ * prefix: `dev.retend.app-2048`.
+ *
+ * @param {string} projectName
+ * @returns {string}
+ */
+export function getAppIdentifier(projectName) {
+  const part = /^[a-zA-Z]/.test(projectName)
+    ? projectName
+    : `app-${projectName}`;
+  return `dev.retend.${part}`;
+}
+
+/**
  * @param {string} projectDir
  * @param {Answers} answers
  * @param {CliOptions} cliOptions
@@ -221,7 +236,7 @@ export default defineConfig({
     retendGpui({
       app: {
         name: '${displayName}',
-        identifier: 'dev.retend.${answers.projectName}',
+        identifier: '${getAppIdentifier(answers.projectName)}',
         version: '0.0.0',
       },
       application: './source/application.${isTypeScript ? 'ts' : 'js'}',
