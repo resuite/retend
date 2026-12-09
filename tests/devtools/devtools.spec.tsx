@@ -9,6 +9,7 @@ import { InspectorPropValue } from '@/components/InspectorPropValue';
 import { DevToolsDOMRenderer } from '@/core/devtools-renderer';
 import { matchToComponentNode } from '@/utils/componentMatching';
 import { copyComponentScreenshot } from '@/utils/copyComponentScreenshot';
+import { resolveComponentName } from '@/utils/sourceMapUtils';
 
 import { browserSetup } from '../setup';
 
@@ -23,6 +24,9 @@ const useDevRenderer = () => {
   setActiveRenderer(renderer);
   return renderer;
 };
+
+const base64 = (text: string) =>
+  btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 
 describe('DevTools', () => {
   browserSetup();
@@ -138,5 +142,71 @@ describe('DevTools', () => {
       } as Parameters<typeof matchToComponentNode>[0];
       expect(matchToComponentNode(options)).toBe(node);
     }
+  });
+
+  describe('component names from source', () => {
+    const at = (fileName: string, line: number, column: number) => ({
+      ...treeNode('Fallback'),
+      fileData: { fileName, lineNumber: line, columnNumber: column },
+    });
+    const respond = (body: string, status = 200) =>
+      vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response(body, { status }));
+
+    it('reads source maps that name their charset', async () => {
+      const map = { sourcesContent: ['const x = 1;\n<Card />'] };
+      const fetch = respond(
+        `jsx(Card);\n//# sourceMappingURL=data:application/json;charset=utf-8;base64,${base64(JSON.stringify(map))}`
+      );
+      try {
+        const name = await resolveComponentName(
+          at('/a.tsx', 2, 1),
+          new Map(),
+          new WeakMap()
+        );
+        expect(name).toBe('Card');
+      } finally {
+        fetch.mockRestore();
+      }
+    });
+
+    it('decodes source maps as UTF-8', async () => {
+      const map = { sourcesContent: ['éxCard'] };
+      const fetch = respond(
+        `x;\n//# sourceMappingURL=data:application/json;base64,${base64(JSON.stringify(map))}`
+      );
+      try {
+        const name = await resolveComponentName(
+          at('/b.tsx', 1, 3),
+          new Map(),
+          new WeakMap()
+        );
+        expect(name).toBe('Card');
+      } finally {
+        fetch.mockRestore();
+      }
+    });
+
+    it('fetches the source again after a failed request', async () => {
+      const sources = new Map<string, string>();
+      const failed = respond('Not found', 404);
+      try {
+        await resolveComponentName(at('/c.tsx', 1, 1), sources, new WeakMap());
+      } finally {
+        failed.mockRestore();
+      }
+      const fetch = respond('Card();');
+      try {
+        const name = await resolveComponentName(
+          at('/c.tsx', 1, 1),
+          sources,
+          new WeakMap()
+        );
+        expect(name).toBe('Card');
+      } finally {
+        fetch.mockRestore();
+      }
+    });
   });
 });
