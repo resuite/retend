@@ -11,7 +11,7 @@ export namespace JSX {
   type EventModifierHandlers<Events extends object> = {
     [Key in keyof Events as Key extends string
       ? `${Key}--${EventModifier}`
-      : never]?: Events[Key];
+      : never]: Events[Key];
   };
 
   interface IntrinsicAttributes {
