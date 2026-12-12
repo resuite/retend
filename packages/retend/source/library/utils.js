@@ -80,7 +80,9 @@ export function createNodesFromTemplate(children, renderer) {
  */
 export function linkNodes(first, second, renderer) {
   let parent = first;
-  if (!second) return parent;
+  // Only nullish values are empty: 0, false and '' render as text, as they do
+  // everywhere else.
+  if (second === null || second === undefined) return parent;
 
   const stack = [second];
   while (stack.length > 0) {
@@ -91,7 +93,7 @@ export function linkNodes(first, second, renderer) {
       }
       continue;
     }
-    if (!childNode) continue;
+    if (childNode === null || childNode === undefined) continue;
 
     const normalized = normalizeJsxChild(childNode, renderer);
     parent = renderer.append(parent, normalized);
@@ -187,10 +189,17 @@ function createTextNode(subchild, renderer) {
     /** @type { Types["Node"]} */
     let textNode;
     if (subchild instanceof AsyncCell) useAwait()?.waitUntil(subchild);
+    // Only the latest value may be written: a promise that settles after a
+    // newer value arrived is stale.
+    let version = 0;
     /** @param {any} nextValue */
     const nextTextUpdate = (nextValue) => {
-      if (nextValue instanceof Promise) nextValue.then(nextTextUpdate);
-      else renderer.updateText(String(nextValue), textNode);
+      const current = ++version;
+      if (nextValue instanceof Promise) {
+        nextValue.then((resolved) => {
+          if (current === version) nextTextUpdate(resolved);
+        });
+      } else renderer.updateText(String(nextValue), textNode);
     };
 
     const initialValue = subchild.get();

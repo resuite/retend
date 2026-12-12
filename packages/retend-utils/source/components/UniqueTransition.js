@@ -66,17 +66,27 @@ function parseTransitionDuration(transitionDuration, element) {
 
   if (!transitionDuration) return duration;
   if (!transitionDuration.endsWith('s')) {
-    const durationVar = '--unique-transition-duration';
-    // Allows us to dynamically resolve the duration, so
-    // calc() or css vars can be passed in.
-    element.style.setProperty(durationVar, transitionDuration);
-    const styles = getComputedStyle(element);
-    const durationRaw = styles.getPropertyValue(durationVar);
+    // calc() or CSS variables: the browser works them out when they are
+    // set on a real time property. A custom property would come back as
+    // the text it was given.
+    const property = 'transition-delay';
+    const previousValue = element.style.getPropertyValue(property);
+    const previousPriority = element.style.getPropertyPriority(property);
+    element.style.setProperty(property, transitionDuration);
+    const durationRaw = getComputedStyle(element)
+      .getPropertyValue(property)
+      .split(',')[0]
+      .trim();
     duration = durationRaw.endsWith('ms')
       ? Number(durationRaw.slice(0, -2))
       : Number(durationRaw.slice(0, -1)) * 1000;
+    if (Number.isNaN(duration)) duration = 0;
 
-    element.style.removeProperty(durationVar);
+    if (previousValue) {
+      element.style.setProperty(property, previousValue, previousPriority);
+    } else {
+      element.style.removeProperty(property);
+    }
   } else {
     duration = transitionDuration.endsWith('ms')
       ? Number(transitionDuration.slice(0, -2))
@@ -270,15 +280,31 @@ function restoreTransition(elementState, handle, options) {
         }
       }
 
-      const [animation] = element.getAnimations(); // guaranteed to be the correct animation
-      if (!animation) continue;
-      const animationFinished = animation.finished.finally(() => {
-        animation.cancel();
+      const cleanUp = () => {
         element.removeAttribute('data-transitioning');
         if (topLayer && element.hasAttribute('data-top-layer')) {
           element.removeAttribute('data-top-layer');
           element.removeAttribute('popover');
         }
+      };
+
+      // The element can have other animations running, so its own is found
+      // by name.
+      const animation = element
+        .getAnimations()
+        .find(
+          (animation) =>
+            animation instanceof CSSAnimation &&
+            animation.animationName === `animate-${id}`
+        );
+      // None when it has already finished, as with a duration of 0.
+      if (!animation) {
+        cleanUp();
+        continue;
+      }
+      const animationFinished = animation.finished.finally(() => {
+        animation.cancel();
+        cleanUp();
       });
 
       finishedAnimations.push(animationFinished);
@@ -366,7 +392,9 @@ function getParentTransformMatrix(element) {
     const transform = style.transform;
     if (transform && transform !== 'none') {
       const parentMatrix = new DOMMatrix(transform);
-      matrix = matrix.multiply(parentMatrix);
+      // Walking outwards, so each ancestor's transform is applied outside
+      // the ones found so far.
+      matrix = parentMatrix.multiply(matrix);
     }
     parent = parent.parentElement;
   }

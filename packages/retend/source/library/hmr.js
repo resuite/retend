@@ -18,7 +18,9 @@ import { createNodesFromTemplate } from './utils.js';
 
 /**
  * @typedef {Record<string, unknown> | undefined} ModuleNamespace
- * @typedef {[ModuleNamespace, ModuleNamespace]} ModuleUpdate
+ * @typedef {[ModuleNamespace, ModuleNamespace, HotUpdateOptions?]} ModuleUpdate
+ * The new module, the module it replaces, and, optionally, the options that
+ * apply to this module in place of the ones the whole update was given.
  */
 
 /**
@@ -69,28 +71,31 @@ function migrateRoutes(previous, next) {
  */
 function applyHotUpdate(modules, options = {}) {
   const pairs =
-    /** @type {Array<[Record<string, unknown>, Record<string, unknown>]>} */ (
+    /** @type {Array<[Record<string, unknown>, Record<string, unknown>, HotUpdateOptions?]>} */ (
       modules.filter(([next, previous]) => next && previous)
     );
-  if (
-    options.onEmptyModule &&
-    pairs.some(([next]) => Object.keys(next).length === 0)
-  ) {
-    options.onEmptyModule();
-    return;
+  for (const [next, , own] of pairs) {
+    const { onEmptyModule } = own ?? options;
+    if (onEmptyModule && Object.keys(next).length === 0) {
+      onEmptyModule();
+      return;
+    }
   }
-  if (options.strict) {
-    for (const [newModule, oldModule] of pairs) {
-      for (const [key, previous] of Object.entries(oldModule)) {
-        if (typeof previous !== 'function' || !isRendered(previous)) continue;
-        if (typeof newModule[key] !== 'function') {
-          throw new Error(
-            `Cannot hot-reload rendered export \`${key}\` because the replacement module no longer exports a component function under that name.`
-          );
-        }
+  for (const [newModule, oldModule, own] of pairs) {
+    if (!(own ?? options).strict) continue;
+    for (const [key, previous] of Object.entries(oldModule)) {
+      if (typeof previous !== 'function' || !isRendered(previous)) continue;
+      if (typeof newModule[key] !== 'function') {
+        throw new Error(
+          `Cannot hot-reload rendered export \`${key}\` because the replacement module no longer exports a component function under that name.`
+        );
       }
     }
   }
+
+  // Scopes recreated by re-evaluating their modules join the family of the
+  // scopes they replace before anything re-renders.
+  __HMR_SYMBOLS.commitScopeLinks();
 
   // Every replacement is recorded, and every invalidator handed to its new
   // component, before anything re-renders. A parent that renders a replaced
@@ -188,10 +193,13 @@ let scheduledFlush = null;
  * @returns {Promise<void>}
  */
 function queueHotReload(newModule, oldModule, options) {
+  // Each module keeps the options it was queued with: the batch is applied
+  // once, but every accept callback may have passed its own.
   queuedUpdates.push(
     Promise.resolve(oldModule).then((previous) => /** @type {ModuleUpdate} */ ([
       newModule,
       previous,
+      options,
     ]))
   );
   scheduledFlush ??= new Promise((resolve, reject) => {
@@ -200,7 +208,7 @@ function queueHotReload(newModule, oldModule, options) {
       queuedUpdates = [];
       scheduledFlush = null;
       Promise.all(pending)
-        .then((modules) => applyHotUpdate(modules, options))
+        .then((modules) => applyHotUpdate(modules))
         .then(resolve, reject);
     });
   });
@@ -275,7 +283,7 @@ function renderHMRBoundary(component, props, renderer, hooks = {}) {
     const template = __HMR_SYMBOLS.RetendComponentTree.Provider({
       h: false,
       value: /** @type {__HMR_UpdatableFn[]} */ (tree),
-      children: () => fn(...props, { createdByJsx: true }),
+      children: () => fn(...props),
     });
     return createNodesFromTemplate(template, renderer);
   };

@@ -68,6 +68,43 @@ const runTests = () => {
     expect(getTextContent(result)).toBe('DEF');
   });
 
+  it('should update when given lists that can only be read once', () => {
+    const items = Cell.source<Iterable<string>>(
+      new Map([
+        [1, 'a'],
+        [2, 'b'],
+      ]).values()
+    );
+
+    const App = () => (
+      <div>
+        {For(items, (item) => (
+          <span>{item}</span>
+        ))}
+      </div>
+    );
+    const result = render(App);
+    expect(getTextContent(result)).toBe('ab');
+
+    items.set(
+      new Map([
+        [3, 'c'],
+        [4, 'd'],
+      ]).values()
+    );
+    expect(getTextContent(result)).toBe('cd');
+
+    items.set(new Set(['e', 'f']).values());
+    expect(getTextContent(result)).toBe('ef');
+
+    function* letters() {
+      yield 'g';
+      yield 'h';
+    }
+    items.set(letters());
+    expect(getTextContent(result)).toBe('gh');
+  });
+
   it('should provide correct indices', () => {
     const items = ['First', 'Second', 'Third'];
     const indices: number[] = [];
@@ -150,6 +187,35 @@ const runTests = () => {
 
     expect(movedNodes.length).toBeGreaterThan(0);
     expect(movedNodes[0].length).toBe(1);
+  });
+
+  it('should give onBeforeNodesMove the nodes of the item that actually moves', () => {
+    const a = { id: 'A' };
+    const b = { id: 'B' };
+    const c = { id: 'C' };
+    const items = Cell.source([a, b, c]);
+    const moved: string[][] = [];
+    const App = () => (
+      <ul>
+        {For(
+          items,
+          (item) => (
+            <li>{item.id}</li>
+          ),
+          {
+            key: 'id',
+            onBeforeNodesMove: (nodes) => {
+              moved.push(nodes.map((node) => getTextContent(node as Node)));
+            },
+          }
+        )}
+      </ul>
+    );
+    render(App);
+
+    // A is moved once, from the front to the end; B and C stay in place.
+    items.set([b, c, a]);
+    expect(moved).toEqual([['A']]);
   });
 
   it('should maintain element identity when items are reordered', () => {
@@ -458,14 +524,16 @@ const runTests = () => {
 
   it('should handle function key with primitive items', () => {
     const items = Cell.source(['apple', 'banana', 'cherry']);
+    const rendered: string[] = [];
 
     const App = () => (
       <div>
         {For(
           items,
-          (item) => (
-            <span>{item}</span>
-          ),
+          (item) => {
+            rendered.push(item);
+            return <span>{item}</span>;
+          },
           { key: (item) => item.toUpperCase() }
         )}
       </div>
@@ -476,7 +544,147 @@ const runTests = () => {
 
     items.set(['APPLE', 'banana', 'cherry', 'date']);
 
-    expect(getTextContent(result)).toBe('APPLEbananacherrydate');
+    // 'APPLE' has the same key as 'apple', so the existing item is kept, as
+    // it would be for objects; only 'date' is new.
+    expect(getTextContent(result)).toBe('applebananacherrydate');
+    expect(rendered).toEqual(['apple', 'banana', 'cherry', 'date']);
+  });
+
+  it('should keep the elements of primitive items whose function key is unchanged', () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const { host: window } = renderer;
+    const items = Cell.source(['a', 'b']);
+
+    const App = () => (
+      <div>
+        {For(
+          items,
+          (item) => (
+            <span>{item}</span>
+          ),
+          { key: (item) => item }
+        )}
+      </div>
+    );
+    const result = renderer.render(App) as HTMLElement & VElement;
+    window.document.body.append(result as unknown as Node & VNode);
+    const [spanA, spanB] = Array.from(result.querySelectorAll('span'));
+
+    items.set(['z', 'a', 'b']);
+
+    const spans = Array.from(result.querySelectorAll('span'));
+    expect(getTextContent(result)).toBe('zab');
+    expect(spans[1]).toBe(spanA);
+    expect(spans[2]).toBe(spanB);
+  });
+
+  it('should render registered symbols', () => {
+    const first = Symbol.for('retend-for-first');
+    const second = Symbol.for('retend-for-second');
+    const items = Cell.source([first]);
+
+    const App = () => (
+      <div>
+        {For(items, (item) => (
+          <span>{String(item)}</span>
+        ))}
+      </div>
+    );
+    const result = render(App);
+    expect(getTextContent(result)).toBe('Symbol(retend-for-first)');
+
+    items.set([first, second]);
+    expect(getTextContent(result)).toBe(
+      'Symbol(retend-for-first)Symbol(retend-for-second)'
+    );
+  });
+
+  it('should not mistake values of different types for the same item', () => {
+    const items = Cell.source<unknown[]>([1, null]);
+
+    const App = () => (
+      <div>
+        {For(items, (item) => (
+          <span>{`${typeof item}:${String(item)} `}</span>
+        ))}
+      </div>
+    );
+    const result = render(App);
+    expect(getTextContent(result)).toBe('number:1 object:null ');
+
+    items.set(['1', undefined]);
+    expect(getTextContent(result)).toBe('string:1 undefined:undefined ');
+  });
+
+  it('should remove every element of a repeated item when the list is cleared', () => {
+    const a = { name: 'A' };
+    const items = Cell.source([a, a]);
+
+    const App = () => (
+      <div>
+        {For(items, (item) => (
+          <span>{item.name}</span>
+        ))}
+      </div>
+    );
+    const result = render(App);
+    expect(getTextContent(result)).toBe('AA');
+
+    items.set([]);
+    expect(getTextContent(result)).toBe('');
+  });
+
+  it('should keep the elements of a repeated item across updates', () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const { host: window } = renderer;
+    const a = { name: 'A' };
+    const b = { name: 'B' };
+    const items = Cell.source([a, a]);
+    let calls = 0;
+
+    const App = () => (
+      <div>
+        {For(items, (item) => {
+          calls++;
+          return <span>{item.name}</span>;
+        })}
+      </div>
+    );
+    const result = renderer.render(App) as HTMLElement & VElement;
+    window.document.body.append(result as unknown as Node & VNode);
+    const before = Array.from(result.querySelectorAll('span'));
+
+    items.set([a, a, b]);
+
+    const after = Array.from(result.querySelectorAll('span'));
+    expect(getTextContent(result)).toBe('AAB');
+    expect(calls).toBe(3);
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBe(before[1]);
+  });
+
+  it('should render and clear items whose key function returns the same key', () => {
+    const items = Cell.source([
+      { id: 1, name: 'X' },
+      { id: 1, name: 'Y' },
+    ]);
+
+    const App = () => (
+      <div>
+        {For(
+          items,
+          (item) => (
+            <span>{item.name}</span>
+          ),
+          { key: (item) => item.id }
+        )}
+      </div>
+    );
+    const result = render(App);
+    expect(getTextContent(result)).toBe('XY');
+
+    items.set([]);
+    expect(getTextContent(result)).toBe('');
   });
 
   it('should handle function key that returns null/undefined', () => {

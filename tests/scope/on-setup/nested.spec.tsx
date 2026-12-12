@@ -149,4 +149,32 @@ describe('nested onSetup', () => {
       'inner',
     ]);
   });
+
+  it('runs a child setup once when the parent setup shows the child', async () => {
+    const show = Cell.source(false);
+    let childSetups = 0;
+
+    const Child = () => {
+      onSetup(() => {
+        childSetups++;
+      });
+      return <span>Child</span>;
+    };
+
+    const Parent = () => {
+      onSetup(() => {
+        show.set(true);
+      });
+      return <div>{If(show, Child)}</div>;
+    };
+
+    const renderer = getActiveRenderer();
+    const result = renderer.render(Parent) as HTMLElement;
+    window.document.body.append(result);
+    await runPendingSetupEffects();
+    await timeout(20);
+
+    expect(getTextContent(result)).toBe('Child');
+    expect(childSetups).toBe(1);
+  });
 });

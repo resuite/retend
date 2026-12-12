@@ -1,6 +1,8 @@
 /** @import { JSX } from '../jsx-runtime/types.ts' */
 /** @import { Lazy } from "./lazy.js"; */
 
+import { safeDecode } from './utils.js';
+
 /**
  * @typedef MetadataOptions
  * @property {Map<string, string>} params
@@ -159,6 +161,9 @@ export class EagerRoute extends Route {
 
 /** @template T */
 export class LazyRoute extends Route {
+  /** @type {Promise<EagerRoute<T>> | null} */
+  #unrolled = null;
+
   /**
    * @param {string} path
    * @param {Lazy<RouteRecord<T>>} subtree
@@ -169,10 +174,26 @@ export class LazyRoute extends Route {
   }
 
   /**
+   * Loads the subtree once. Every caller gets the same eager route, however
+   * many matches load it, in one navigation or in navigations running at the
+   * same time. A failed load is not kept, so the next navigation retries it.
+   *
    * @param {EagerRoute<T>} [parent]
    * @returns {Promise<EagerRoute<T>>}
    */
-  async unroll(parent) {
+  unroll(parent) {
+    this.#unrolled ??= this.#load(parent).catch((error) => {
+      this.#unrolled = null;
+      throw error;
+    });
+    return this.#unrolled;
+  }
+
+  /**
+   * @param {EagerRoute<T>} [parent]
+   * @returns {Promise<EagerRoute<T>>}
+   */
+  async #load(parent) {
     let record = await this.subtree.unwrap();
     while ('subtree' in record) {
       record = await record.subtree.unwrap();
@@ -200,6 +221,13 @@ export class LazyRoute extends Route {
     return eagerRoute;
   }
 }
+
+/**
+ * The resolved metadata of each matched route and of its component, so
+ * collecting metadata again does not call metadata functions again.
+ * @type {WeakMap<object, { route?: Record<string, any> | null, component?: Record<string, any> | null }>}
+ */
+const resolvedMetadata = new WeakMap();
 
 /** @template T */
 export class MatchedRoute {
@@ -259,55 +287,44 @@ export class MatchResult {
 
   /**
    * Collects metadata from matched routes in hierarchical order.
+   *
+   * The router calls this when a path matches and again once lazy components
+   * have loaded. Each route's metadata, and each component's, is resolved
+   * only once: a later call reuses it and adds only the metadata of
+   * components that have loaded since.
    */
   async collectMetadata() {
+    const options = { params: this.params, query: this.searchQueryParams };
+    /** @type {Record<string, any>[]} */
+    const sources = [];
     let current = this.subTree;
     while (current) {
-      if (
-        !(
-          current.metadata ||
-          (current.component &&
-            typeof current.component === 'function' &&
-            'metadata' in current.component)
-        )
-      ) {
-        current = current.child;
-        continue;
+      const resolved = resolvedMetadata.get(current) ?? {};
+      resolvedMetadata.set(current, resolved);
+      if (!('route' in resolved)) {
+        const { metadata } = current;
+        resolved.route =
+          typeof metadata === 'function' ? await metadata(options) : metadata;
       }
-
-      const metadataObject = current.metadata
-        ? typeof current.metadata === 'function'
-          ? await current.metadata({
-              params: this.params,
-              query: this.searchQueryParams,
-            })
-          : current.metadata
-        : null;
-
-      const embeddedMetadata =
-        typeof current.component === 'function' &&
-        'metadata' in current.component
-          ? typeof current.component.metadata === 'function'
-            ? await current.component.metadata({
-                params: this.params,
-                query: this.searchQueryParams,
-              })
-            : current.component.metadata
-          : null;
-
-      if (metadataObject) {
-        for (const [key, value] of Object.entries(metadataObject)) {
-          this.metadata.set(key, value);
-        }
+      // A component that is still lazy has no metadata yet.
+      const { component } = current;
+      if (!('component' in resolved) && typeof component === 'function') {
+        const metadata = 'metadata' in component ? component.metadata : null;
+        resolved.component =
+          typeof metadata === 'function' ? await metadata(options) : metadata;
       }
-
-      if (embeddedMetadata) {
-        for (const [key, value] of Object.entries(embeddedMetadata)) {
-          this.metadata.set(key, value);
-        }
-      }
-
+      if (resolved.route) sources.push(resolved.route);
+      if (resolved.component) sources.push(resolved.component);
       current = current.child;
+    }
+
+    // Rebuilt in order, so a nested route's metadata wins over its parent's
+    // whichever of them was resolved first.
+    this.metadata.clear();
+    for (const source of sources) {
+      for (const [key, value] of Object.entries(source)) {
+        this.metadata.set(key, value);
+      }
     }
   }
 
@@ -327,9 +344,14 @@ export class MatchResult {
       this.subTree = this.subTree.child;
     }
 
+    // Several transient routes can follow one another, so each one's child is
+    // checked again after a route is skipped. The leaf is always kept.
     let current = this.subTree;
-    while (current?.child?.child) {
-      if (current?.child?.isTransient || !current.child?.component) {
+    while (current) {
+      while (
+        current.child?.child &&
+        (current.child.isTransient || !current.child.component)
+      ) {
         current.child = current.child.child;
       }
       current = current.child;
@@ -398,14 +420,16 @@ export class RouteTree {
    * @param {EagerRoute<T>} [parent]
    */
   async flattenRoute(route, parent) {
-    const resolved =
-      route instanceof LazyRoute ? await route.unroll(parent) : route;
+    if (!(route instanceof LazyRoute)) return route;
+    const resolved = await route.unroll(parent);
     // Fills out the route tree with eager routes for faster subsequent loads.
-    if (resolved !== route) {
-      // only scenario where a route has no parents is if its at the root level.
-      const children = parent?.children ?? this.roots;
-      children.splice(children.indexOf(route), 1, resolved);
-    }
+    // The lazy route may already have been replaced, by an earlier step of
+    // this match or by another navigation that loaded it at the same time.
+    // splice(-1, ...) would then replace the last sibling instead.
+    // Only a route at the root level has no parent.
+    const children = parent?.children ?? this.roots;
+    const index = children.indexOf(route);
+    if (index !== -1) children.splice(index, 1, resolved);
     return resolved;
   }
 
@@ -488,8 +512,13 @@ export class RouteTree {
         continue;
       }
 
-      // Mismatch in pathname: bail.
-      if (rootSegment !== pathSegment) {
+      // Mismatch in pathname: bail. The requested path is percent-encoded
+      // (`/caf%C3%A9`), while a route can be written with any characters
+      // (`/café`).
+      if (
+        rootSegment !== pathSegment &&
+        rootSegment !== safeDecode(pathSegment)
+      ) {
         return fail();
       }
 
@@ -558,6 +587,16 @@ export class RouteTree {
 export const routeToComponent = new WeakMap();
 
 /**
+ * For each transient route, the number of path segments that came from the
+ * parent it was built under. A route record with a path of several segments
+ * becomes a chain of transient routes; a lazy subtree at the end of the chain
+ * is later built under the last of them, and must start from the segments of
+ * that original parent.
+ * @type {WeakMap<EagerRoute<any>, number>}
+ */
+const transientBase = new WeakMap();
+
+/**
  *
  * Creates a route subtree that is just nested transient routes, if any.
  *
@@ -584,6 +623,7 @@ function createTransientTree(pathSegments, parentPathSegments, lazySubtree) {
 
   root = new EagerRoute(buildingPath);
   root.isTransient = pathSegments.length > 1;
+  if (root.isTransient) transientBase.set(root, parentPathSegments.length);
   root.isDynamic = pathSegments[0]?.startsWith(':');
   root.isWildcard = pathSegments[0]?.startsWith('*');
 
@@ -603,6 +643,9 @@ function createTransientTree(pathSegments, parentPathSegments, lazySubtree) {
       current.isDynamic = segment.startsWith(':');
       current.isWildcard = segment.startsWith('*');
       current.isTransient = idx !== pathSegments.length - 1;
+      if (current.isTransient) {
+        transientBase.set(current, parentPathSegments.length);
+      }
     }
     parent.children.push(current);
     idx++;
@@ -624,7 +667,8 @@ RouteTree.fromRouteRecords = (routeRecords, parent = null) => {
   const parentPathSegments = parent?.path.split('/').filter(Boolean) || [];
 
   if (parent?.isTransient) {
-    parentPathSegments.pop();
+    parentPathSegments.length =
+      transientBase.get(parent) ?? parentPathSegments.length - 1;
   }
 
   for (const routeRecord of routeRecords) {
@@ -662,11 +706,6 @@ RouteTree.fromRouteRecords = (routeRecords, parent = null) => {
       }
       if (routeRecord.metadata) {
         leaf.metadata = routeRecord.metadata;
-      }
-
-      if (pathSegments.length <= 1) {
-        leaf.isDynamic = routeRecord.path.startsWith(':');
-        leaf.isWildcard = routeRecord.path.startsWith('*');
       }
 
       leaf.children =

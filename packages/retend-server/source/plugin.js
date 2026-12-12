@@ -9,6 +9,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import path, { resolve } from 'node:path';
 import { resolveConfig, createRunnableDevEnvironment } from 'vite';
 
+import { redirectPages } from './redirect-pages.js';
 import { buildPath, RedirectOutputArtifact } from './server.js';
 
 /**
@@ -205,95 +206,132 @@ function staticBuildPlugin(sharedData) {
         config,
         envCtx
       );
-      await environment.init();
-      await environment.pluginContainer.buildStart();
-      const { runner } = environment;
+      /** @type {(() => void) | undefined} */
+      let restoreGlobalContext;
+      // However the build ends, the environment is closed and the global
+      // context the build replaced is put back.
+      try {
+        await environment.init();
+        await environment.pluginContainer.buildStart();
+        const { runner } = environment;
 
-      const evaluate = sharedData.options.inlineEnvironmentImports
-        ? runner.import.bind(runner)
-        : runner.evaluator.runExternalModule.bind(runner.evaluator);
+        const evaluate = sharedData.options.inlineEnvironmentImports
+          ? runner.import.bind(runner)
+          : runner.evaluator.runExternalModule.bind(runner.evaluator);
 
-      const vdomModule = await evaluate('retend-server/v-dom');
-      const retendRouterModule = await evaluate('retend/router');
-      const ctxModule = await evaluate('retend/context');
-      const retendModule = await evaluate('retend');
-      /** @type {{ createRouter: () => Router }} */
-      const routerModule = await runner.import(resolve(routerModulePath));
+        const vdomModule = await evaluate('retend-server/v-dom');
+        const retendRouterModule = await evaluate('retend/router');
+        const ctxModule = await evaluate('retend/context');
+        const retendModule = await evaluate('retend');
+        /** @type {{ createRouter: () => Router }} */
+        const routerModule = await runner.import(resolve(routerModulePath));
 
-      if (routerModule.createRouter === undefined) {
-        throw new Error(
-          'The router module must export a createRouter function. Please add export function createRouter() { return new Router({ ... }); } to your router module.'
-        );
-      }
-      await defineSharedGlobalContext(sharedData, ctxModule.setGlobalContext);
-
-      const buildingPages = [];
-
-      for (const page of pages) {
-        const buildOptions = {
-          rootSelector,
-          htmlShell,
-          asyncLocalStorage,
-          routerModulePath,
-          ssg: environment,
-          retendModule,
-          vdomModule,
-          retendRouterModule,
-          routerModule,
-        };
-
-        buildingPages.push(
-          buildPath(page, buildOptions).then((artifacts) => {
-            outputArtifacts.push(...artifacts);
-          })
-        );
-      }
-      await Promise.all(buildingPages);
-      const cssImports = [
-        ...runner.evaluatedModules.idToModuleMap.keys(),
-      ].filter((id) => id.endsWith('.css'));
-
-      // Create source to dist map for asset rewriting
-      const sourceDistMap = new Map();
-      for (const obj of Object.values(ctx.bundle)) {
-        if ('originalFileNames' in obj && obj.originalFileNames.length) {
-          sourceDistMap.set(path.resolve(obj.originalFileNames[0]), obj);
+        if (routerModule.createRouter === undefined) {
+          throw new Error(
+            'The router module must export a createRouter function. Please add export function createRouter() { return new Router({ ... }); } to your router module.'
+          );
         }
-      }
+        const previousGlobalContext = ctxModule.getGlobalContext();
+        restoreGlobalContext = () =>
+          ctxModule.setGlobalContext(previousGlobalContext);
+        await defineSharedGlobalContext(sharedData, ctxModule.setGlobalContext);
 
-      // Process artifacts and prepare file emissions
-      const redirectLines = [];
-      const promises = [];
-      for (const artifact of outputArtifacts) {
-        if (artifact instanceof RedirectOutputArtifact) {
-          redirectLines.push(artifact.contents);
-          continue;
+        const buildingPages = [];
+
+        for (const page of pages) {
+          const buildOptions = {
+            rootSelector,
+            htmlShell,
+            asyncLocalStorage,
+            routerModulePath,
+            ssg: environment,
+            retendModule,
+            vdomModule,
+            retendRouterModule,
+            routerModule,
+          };
+
+          buildingPages.push(
+            buildPath(page, buildOptions).then((artifacts) => {
+              outputArtifacts.push(...artifacts);
+            })
+          );
+        }
+        // Every page finishes before the environment closes, even when one
+        // fails; the first failure then fails the build.
+        const built = await Promise.allSettled(buildingPages);
+        const failure = built.find((result) => result.status === 'rejected');
+        if (failure) throw failure.reason;
+        const cssImports = [
+          ...runner.evaluatedModules.idToModuleMap.keys(),
+        ].filter((id) => id.endsWith('.css'));
+
+        // Create source to dist map for asset rewriting
+        const sourceDistMap = new Map();
+        for (const obj of Object.values(ctx.bundle)) {
+          if ('originalFileNames' in obj && obj.originalFileNames.length) {
+            sourceDistMap.set(path.resolve(obj.originalFileNames[0]), obj);
+          }
         }
 
-        const { name: fileName } = artifact;
-        promises.push(
-          stringifyArtifact(artifact, sourceDistMap, cssDeps, cssImports).then(
-            (source) => {
+        // Process artifacts and prepare file emissions. Several pages can
+        // produce the same file (two paths that redirect to one page, say):
+        // each file is emitted once, and a rendered page wins over a page that
+        // only redirects.
+        /** @type {Set<string>} */
+        const redirectLines = new Set();
+        /** @type {Map<string, HtmlOutputArtifact>} */
+        const pagesByName = new Map();
+        for (const artifact of outputArtifacts) {
+          if (artifact instanceof RedirectOutputArtifact) {
+            redirectLines.add(artifact.contents);
+            continue;
+          }
+          const existing = pagesByName.get(artifact.name);
+          if (
+            !existing ||
+            (redirectPages.has(existing) && !redirectPages.has(artifact))
+          ) {
+            existing?.contents.close();
+            pagesByName.set(artifact.name, artifact);
+          } else {
+            // Not written, so its window is closed here instead.
+            artifact.contents.close();
+          }
+        }
+
+        const promises = [];
+        for (const artifact of pagesByName.values()) {
+          const { name: fileName } = artifact;
+          promises.push(
+            stringifyArtifact(
+              artifact,
+              sourceDistMap,
+              cssDeps,
+              cssImports
+            ).then((source) => {
               if (fileName === 'index.html') transformedHtml = source;
               else {
                 outputFileEmissions.push({ type: 'asset', fileName, source });
               }
-            }
-          )
-        );
-      }
+            })
+          );
+        }
 
-      if (redirectLines.length > 0) {
-        outputFileEmissions.push({
-          type: 'asset',
-          fileName: '_redirects',
-          source: redirectLines.join('\n'),
-        });
-      }
+        if (redirectLines.size > 0) {
+          outputFileEmissions.push({
+            type: 'asset',
+            fileName: '_redirects',
+            source: [...redirectLines].join('\n'),
+          });
+        }
 
-      await Promise.all(promises);
-      await environment.close();
-      return transformedHtml;
+        await Promise.all(promises);
+        return transformedHtml;
+      } finally {
+        restoreGlobalContext?.();
+        await environment.close();
+      }
     },
 
     async generateBundle() {

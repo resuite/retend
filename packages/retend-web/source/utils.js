@@ -179,6 +179,35 @@ export const camelCasedAttributes = new Set([
 ]);
 
 /**
+ * HTML props written in camel case whose attribute is the same name in lower
+ * case, not hyphenated (`readOnly` is `readonly`, not `read-only`).
+ */
+const lowerCasedHTMLAttributes = new Set([
+  'accessKey',
+  'allowFullScreen',
+  'charSet',
+  'colSpan',
+  'contextMenu',
+  'crossOrigin',
+  'dateTime',
+  'encType',
+  'hrefLang',
+  'isMap',
+  'itemProp',
+  'itemRef',
+  'itemScope',
+  'itemType',
+  'noValidate',
+  'radioGroup',
+  'readOnly',
+  'referrerPolicy',
+  'rowSpan',
+  'srcLang',
+  'srcSet',
+  'useMap',
+]);
+
+/**
  * @template T
  * @template [This=Node]
  * @template [R=void]
@@ -241,7 +270,7 @@ export function convertObjectToCssStylesheet(styles, useHost, element) {
           raw.then((resolvedValue) => applyStyle.bind(element)(resolvedValue));
           const currentValue = element.style?.getPropertyValue(styleKey);
           return currentValue ? `${styleKey}: ${currentValue}` : '';
-        } else if (isSomewhatFalsy(value)) return '';
+        } else if (isSomewhatFalsy(raw)) return '';
         return `${styleKey}: ${raw}`;
       }
       if (isSomewhatFalsy(value)) return '';
@@ -294,6 +323,20 @@ export function isSomewhatFalsy(value) {
 export const listenerModifiers = ['self', 'prevent', 'once', 'passive', 'stop'];
 
 /**
+ * Splits a class value into class names: a string on any whitespace, an array
+ * item by item. Empty names, and values that are not strings (`false`,
+ * `null`), give none.
+ *
+ * @param {unknown} value
+ * @returns {string[]}
+ */
+function toClassNames(value) {
+  if (typeof value === 'string') return value.split(/\s+/).filter(Boolean);
+  if (Array.isArray(value)) return value.flatMap(toClassNames);
+  return [];
+}
+
+/**
  * Normalizes a JSX class attribute value to a string.
  *
  * Handles various input types for class values, including strings, arrays, objects, and cells.
@@ -321,26 +364,18 @@ export function normalizeClassValue(val, element) {
 
   if (Cell.isCell(val) && element) {
     if (val instanceof AsyncCell) useAwait()?.waitUntil(val);
-    let currentClassToken = '';
+    /** @type {string[]} */
+    let currentClasses = [];
     /**
      *
-     * @param {string | string[]} newValue
+     * @param {unknown} newValue
      * @param {Element} element
      */
     const setClasses = (newValue, element) => {
-      const classes =
-        typeof newValue === 'string'
-          ? newValue.split(' ')
-          : (newValue?.flatMap(String.prototype.split) ?? []);
-      try {
-        if (currentClassToken) {
-          element.classList.remove(...currentClassToken.split(' '));
-        }
-        element.classList.add(...classes);
-      } catch {
-        //
-      }
-      currentClassToken = classes.join(' ');
+      const classes = toClassNames(newValue);
+      element.classList.remove(...currentClasses);
+      element.classList.add(...classes);
+      currentClasses = classes;
     };
     /**
      * @this Element
@@ -363,8 +398,9 @@ export function normalizeClassValue(val, element) {
       });
       return '';
     }
-    currentClassToken = normalizeClassValue(value, element);
-    return currentClassToken;
+    const token = normalizeClassValue(value, element);
+    currentClasses = toClassNames(token);
+    return token;
   }
 
   if (typeof val === 'object' && val !== null && element) {
@@ -384,29 +420,11 @@ export function normalizeClassValue(val, element) {
        */
       function applyValue(newVal) {
         if (newVal instanceof Promise) {
-          newVal.then((newValue) => {
-            try {
-              if (newValue) {
-                this.classList.add(...key.split(' '));
-              } else {
-                this.classList.remove(...key.split(' '));
-              }
-            } catch {
-              //
-            }
-          });
+          newVal.then((newValue) => applyValue.call(this, newValue));
           return;
         }
-        try {
-          const newValue = newVal;
-          if (newValue) {
-            this.classList.add(...key.split(' '));
-          } else {
-            this.classList.remove(...key.split(' '));
-          }
-        } catch {
-          //
-        }
+        if (newVal) this.classList.add(...toClassNames(key));
+        else this.classList.remove(...toClassNames(key));
       }
 
       addCellListener(element, value, applyValue, false);
@@ -471,70 +489,60 @@ function setDOMEventListener(el, key, value) {
       return;
     }
   } else {
-    const oldValue = element.__modifiedListenerList.get(rawEventName);
-    const oldUserFunction = oldValue?.__getInnerFunction?.();
-    if (
-      oldValue !== undefined &&
-      oldUserFunction &&
-      oldUserFunction !== value
-    ) {
-      element.removeEventListener(eventName, oldUserFunction);
+    // The listener added to the element is a wrapper around the handler, so
+    // that wrapper is what has to be removed.
+    const oldListener = element.__modifiedListenerList.get(rawEventName);
+    if (oldListener !== undefined) {
+      if (oldListener.__getInnerFunction?.() === value) return;
+      element.removeEventListener(eventName, oldListener);
       element.__modifiedListenerList.delete(rawEventName);
     }
 
     if (typeof value === 'function') {
-      /** @type {WrapperFn | undefined} */
+      /** @type {WrapperFn} */
       let wrapper = function (event) {
-        return value.bind(this)(event);
-      };
-      wrapper.__getInnerFunction = function () {
-        this; // only here to silence biome.
-        return value;
+        return value.call(this, event);
       };
 
       /** @type {Record<string, unknown>} */
       const options = {};
       for (const modifier of modifiers) {
-        const oldWrapper = wrapper;
+        const inner = wrapper;
         if (modifier === 'self') {
           wrapper = function (event) {
             if (event.target !== event.currentTarget) return;
-            oldWrapper.bind(this)(event);
+            return inner.call(this, event);
           };
         } else if (modifier === 'prevent') {
           wrapper = function (event) {
             event.preventDefault();
-            oldWrapper.bind(this)(event);
+            return inner.call(this, event);
           };
         } else if (modifier === 'once') {
           options.once = true;
           wrapper = function (event) {
-            oldWrapper.bind(this)(event);
-            const element = /** @type {JsxElement} */ (event.currentTarget);
-            element?.__modifiedListenerList.delete(rawEventName);
+            // The browser removes a `once` listener after it runs.
+            if (
+              element.__modifiedListenerList?.get(rawEventName) === listener
+            ) {
+              element.__modifiedListenerList.delete(rawEventName);
+            }
+            return inner.call(this, event);
           };
         } else if (modifier === 'stop') {
           wrapper = function (event) {
             event.stopPropagation();
-            oldWrapper.bind(this)(event);
-            const element = /** @type {JsxElement} */ (event.currentTarget);
-            element.__modifiedListenerList.delete(rawEventName);
+            return inner.call(this, event);
           };
         } else if (modifier === 'passive') {
           options.passive = true;
         }
-
-        wrapper.__getInnerFunction = function () {
-          this; // only here to silence biome.
-          if (oldWrapper.__getInnerFunction === wrapper?.__getInnerFunction) {
-            return oldWrapper;
-          }
-          return oldWrapper?.__getInnerFunction?.();
-        };
       }
 
-      element.addEventListener(eventName, wrapper, options);
-      element.__modifiedListenerList.set(rawEventName, wrapper);
+      const listener = wrapper;
+      listener.__getInnerFunction = () => value;
+      element.addEventListener(eventName, listener, options);
+      element.__modifiedListenerList.set(rawEventName, listener);
     }
   }
 }
@@ -646,9 +654,9 @@ export function setAttribute(
     return;
   }
 
-  const attributeName = key
-    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
-    .toLowerCase();
+  const attributeName = lowerCasedHTMLAttributes.has(key)
+    ? key.toLowerCase()
+    : key.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
 
   if (attributeName === 'class-name' || attributeName === 'class') {
     const normalizedClass = normalizeClassValue(value, element);
@@ -661,8 +669,39 @@ export function setAttribute(
   }
 
   if (isSomewhatFalsy(value)) {
-    element.removeAttribute(key);
+    element.removeAttribute(attributeName);
   } else {
     element.setAttribute(attributeName, value);
+  }
+
+  // Once the user edits a field, its attribute no longer sets what it shows;
+  // the property does. The attribute is still set above, for server output.
+  if (key === 'value' && 'value' in element) {
+    const nextValue = isSomewhatFalsy(value) ? '' : String(value);
+    // Writing the same value again would move the caret to the end.
+    if (element.value !== nextValue) element.value = nextValue;
+    // A select can only take a value its options have; it is applied again
+    // once they are added.
+    if (element.localName === 'select') {
+      /** @type {any} */ (element).__selectValue = nextValue;
+    }
+  } else if (key === 'checked' && 'checked' in element) {
+    element.checked = !isSomewhatFalsy(value);
+  }
+}
+
+/**
+ * Applies the `value` a select was given once its options are in place.
+ * @param {any} element
+ */
+export function restoreSelectValue(element) {
+  const select =
+    element?.localName === 'optgroup' ? element.parentNode : element;
+  if (
+    select?.localName === 'select' &&
+    select.__selectValue !== undefined &&
+    select.value !== select.__selectValue
+  ) {
+    select.value = select.__selectValue;
   }
 }

@@ -110,6 +110,25 @@ importers:
         specifier: ^6.2.1
         version: 6.4.1(@types/node@26.6.2)(jiti@2.6.1)(lightningcss@1.33.0)(tsx@4.21.0)
 
+  experiments/fluid-list-playground:
+    dependencies:
+      retend:
+        specifier: workspace:*
+        version: link:../../packages/retend
+      retend-utils:
+        specifier: workspace:*
+        version: link:../../packages/retend-utils
+      retend-web:
+        specifier: workspace:*
+        version: link:../../packages/retend-web
+    devDependencies:
+      typescript:
+        specifier: ^5.5.2
+        version: 5.9.3
+      vite:
+        specifier: ^6.2.1
+        version: 6.4.1(@types/node@26.6.2)(jiti@2.6.1)(lightningcss@1.33.0)(tsx@4.21.0)
+
   experiments/retend-canvas-2d:
     dependencies:
       '@chenglou/pretext':
@@ -270,8 +289,8 @@ importers:
   packages/retend:
     dependencies:
       '@adbl/cells':
-        specifier: ^0.0.28
-        version: 0.0.28
+        specifier: https://pkg.pr.new/adebola-io/cells/@adbl/cells@4425733
+        version: https://pkg.pr.new/adebola-io/cells/@adbl/cells@4425733
       csstype:
         specifier: ^3.2.3
         version: 3.2.3
@@ -461,8 +480,9 @@ importers:
 
 packages:
 
-  '@adbl/cells@0.0.28':
-    resolution: {integrity: sha512-rY+YKtxsPO4D46/zwfnYOXacsIdgsYnITK0SV4uU9OhvvJ0D319xT0ryY9a1L9JvMQW1K5ddKr3fKNVXUckZJg==}
+  '@adbl/cells@https://pkg.pr.new/adebola-io/cells/@adbl/cells@4425733':
+    resolution: {tarball: https://pkg.pr.new/adebola-io/cells/@adbl/cells@4425733}
+    version: 0.0.28
 
   '@babel/code-frame@7.29.0':
     resolution: {integrity: sha512-9NhCeYjq9+3uxgdtp20LSiJXJvN0FeCtNGpJxuMFZ1Kv3cWUNb6DOhJwUvcVCzKGR66cw4njwM6hrJLqgOwbcw==}
@@ -5359,7 +5379,7 @@ packages:
 
 snapshots:
 
-  '@adbl/cells@0.0.28': {}
+  '@adbl/cells@https://pkg.pr.new/adebola-io/cells/@adbl/cells@4425733': {}
 
   '@babel/code-frame@7.29.0':
     dependencies:

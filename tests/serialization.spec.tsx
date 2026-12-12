@@ -5,7 +5,7 @@ import type { JSX } from 'retend/jsx-runtime';
 import { Cell, For, If, getActiveRenderer } from 'retend';
 import { renderToString } from 'retend-server/client';
 import { ShadowRoot } from 'retend-web';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { browserSetup, vDomSetup } from './setup.tsx';
 
@@ -218,7 +218,7 @@ const runTests = () => {
     );
     const result = toString(element, window);
     expect(result).toBe(
-      '<div><template shadowrootmode="open"><div>Shadow content</div></template><div>Normal content</div></div>'
+      '<div><template shadowrootmode="open"><!--retend:shadow-start--><div>Shadow content</div><!--retend:shadow-end--></template><div>Normal content</div><!--retend:shadow-root--></div>'
     );
   });
 
@@ -234,7 +234,7 @@ const runTests = () => {
     );
     const result = toString(element, window);
     expect(result).toBe(
-      '<div><template shadowrootmode="open"><div>Shadow content</div></template></div>'
+      '<div><template shadowrootmode="open"><!--retend:shadow-start--><div>Shadow content</div><!--retend:shadow-end--></template><!--retend:shadow-root--></div>'
     );
   });
 
@@ -251,7 +251,7 @@ const runTests = () => {
     );
     const result = toString(element, window);
     expect(result).toBe(
-      '<div><template shadowrootmode="open"><style>.test { color: red; }</style><div class="test">Styled content</div></template></div>'
+      '<div><template shadowrootmode="open"><!--retend:shadow-start--><style>.test { color: red; }</style><div class="test">Styled content</div><!--retend:shadow-end--></template><!--retend:shadow-root--></div>'
     );
   });
 
@@ -272,7 +272,7 @@ const runTests = () => {
     );
     const result = toString(element, window);
     expect(result).toBe(
-      '<div><template shadowrootmode="open"><div><template shadowrootmode="open"><div>Inner content</div></template>Outer content</div></template></div>'
+      '<div><template shadowrootmode="open"><!--retend:shadow-start--><div><template shadowrootmode="open"><!--retend:shadow-start--><div>Inner content</div><!--retend:shadow-end--></template>Outer content<!--retend:shadow-root--></div><!--retend:shadow-end--></template><!--retend:shadow-root--></div>'
     );
   });
 
@@ -289,7 +289,7 @@ const runTests = () => {
     );
     const result = toString(element, window);
     expect(result).toBe(
-      '<div><template shadowrootmode="open"><div>Dynamic content</div></template></div>'
+      '<div><template shadowrootmode="open"><!--retend:shadow-start--><div>Dynamic content</div><!--retend:shadow-end--></template><!--retend:shadow-root--></div>'
     );
   });
 
@@ -301,6 +301,24 @@ const runTests = () => {
 
     const result = toString(element, window);
     expect(result).toBe('<div attr-name="test" other="test"></div>');
+  });
+
+  it('should serialize style values that come from cells', async () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const { host: window } = renderer;
+    const color = Cell.source('red');
+    const gap = Cell.derivedAsync(async () => '4px');
+    const element = renderer.render(
+      <div style={{ color, '--gap': gap }} />
+    ) as unknown as JSX.Template;
+    const serialize = () =>
+      renderToString(element, window as Parameters<typeof renderToString>[1]);
+
+    // The async value is applied once it resolves.
+    await vi.waitFor(() => expect(serialize()).toContain('--gap: 4px'));
+    color.set('blue');
+    expect(serialize()).toContain('color: blue');
+    expect(serialize()).toContain('--gap: 4px');
   });
 };
 

@@ -49,7 +49,9 @@ const rcdataElements = new Set(['TEXTAREA', 'TITLE']);
  */
 export function renderToString(template, window, mode) {
   if (/string|number|boolean/.test(typeof template)) {
-    return mode === 'raw' ? String(template) : escapeHTML(template);
+    return mode === 'raw'
+      ? escapeRawText(String(template))
+      : escapeHTML(template);
   }
 
   if (
@@ -68,10 +70,12 @@ export function renderToString(template, window, mode) {
     if (template.nodeType === window.Node.TEXT_NODE) {
       const content = template.textContent ?? '';
       if (content === '') return mode ? '' : EMPTY_TEXT_MARKER;
-      return mode === 'raw' ? content : escapeHTML(content);
+      return mode === 'raw' ? escapeRawText(content) : escapeHTML(content);
     }
 
     if (template.nodeType === window.Node.COMMENT_NODE) {
+      // A comment inside a text-only element would be read as its text.
+      if (mode) return '';
       return `<!--${escapeHTML(template.textContent ?? '')}-->`;
     }
 
@@ -175,6 +179,18 @@ function flattenChildren(children, window) {
     } else flat.push(child);
   }
   return flat;
+}
+
+/**
+ * Keeps the text of a `<script>` or `<style>` from ending its element early.
+ * `<\/script` means the same as `</script` in JavaScript strings, regular
+ * expressions and JSON, and `<\/style` the same as `</style` in CSS.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+function escapeRawText(text) {
+  return text.replace(/<\/(script|style)/gi, '<\\/$1');
 }
 
 /**

@@ -1,7 +1,13 @@
 import type { __HMR_UpdatableFn, SourceCell, StateSnapshot } from 'retend';
 import type { JSX } from 'retend/jsx-runtime';
 
-import { Cell, createScope, onSetup, useScopeContext } from 'retend';
+import {
+  Cell,
+  createScope,
+  onSetup,
+  useScopeContext,
+  __HMR_SYMBOLS,
+} from 'retend';
 import { DOMRenderer } from 'retend-web';
 
 export interface ComponentTreeNode {
@@ -124,6 +130,39 @@ export class DevToolsDOMRenderer extends DOMRenderer {
 
     if (treeNode === this.selectedNode.get()) this.selectedNode.set(null);
     if (treeNode === this.hoveredNode.get()) this.hoveredNode.set(null);
+  }
+
+  /**
+   * A hot update writes a component's new output between the markers of its
+   * boundary. When that boundary is a tracked component's own output, the
+   * tree node is pointed at the new nodes and the new version of the
+   * component, so it can still be picked and inspected.
+   */
+  override write(
+    handle: Parameters<DOMRenderer['write']>[0],
+    newContent: Node[]
+  ) {
+    const result = super.write(handle, newContent);
+    const [start, end] = handle;
+    const treeNode = this.outputs.get(start);
+    const output = treeNode?.output;
+    const first = Array.isArray(output) ? output[0] : output;
+    if (!treeNode || first !== start) return result;
+
+    const nodes: Node[] = [];
+    for (let node: Node | null = start; node; node = node.nextSibling) {
+      nodes.push(node);
+      if (node === end) break;
+    }
+    treeNode.output = nodes;
+    for (const node of nodes) {
+      // Components inside it have already claimed their own nodes.
+      if (!this.outputs.has(node)) this.outputs.set(node, treeNode);
+    }
+    treeNode.component = __HMR_SYMBOLS.latestComponent(
+      treeNode.component
+    ) as __HMR_UpdatableFn;
+    return result;
   }
 
   override handleComponent(

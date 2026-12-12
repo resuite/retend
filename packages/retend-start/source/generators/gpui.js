@@ -31,6 +31,21 @@ function toDisplayName(projectName) {
 }
 
 /**
+ * The app's reverse-DNS identifier. Each part must start with a letter, so a
+ * name starting with a digit or hyphen, such as `2048`, gets an `app-`
+ * prefix: `dev.retend.app-2048`.
+ *
+ * @param {string} projectName
+ * @returns {string}
+ */
+export function getAppIdentifier(projectName) {
+  const part = /^[a-zA-Z]/.test(projectName)
+    ? projectName
+    : `app-${projectName}`;
+  return `dev.retend.${part}`;
+}
+
+/**
  * @param {string} projectDir
  * @param {Answers} answers
  * @param {CliOptions} cliOptions
@@ -221,7 +236,7 @@ export default defineConfig({
     retendGpui({
       app: {
         name: '${displayName}',
-        identifier: 'dev.retend.${answers.projectName}',
+        identifier: '${getAppIdentifier(answers.projectName)}',
         version: '0.0.0',
       },
       application: './source/application.${isTypeScript ? 'ts' : 'js'}',
@@ -308,10 +323,10 @@ async function createPackageJson(projectDir, answers, cliOptions) {
     private: true,
     version: '0.0.0',
     type: 'module',
+    /** @type {Record<string, string>} */
     scripts: {
       dev: 'retend-gpui dev',
       build: 'vite build',
-      typecheck: 'tsc --noEmit',
       lint: 'oxlint .',
     },
     dependencies: getRetendDependencies(cliOptions.commit),
@@ -325,6 +340,8 @@ async function createPackageJson(projectDir, answers, cliOptions) {
   };
 
   if (answers.language === 'TypeScript') {
+    // Only TypeScript projects have TypeScript to check with.
+    content.scripts.typecheck = 'tsc --noEmit';
     content.devDependencies.typescript = CONFIG.devDependencies.typescript;
     content.devDependencies[isBun ? '@types/bun' : '@types/node'] = 'latest';
   }

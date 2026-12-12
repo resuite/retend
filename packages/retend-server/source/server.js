@@ -13,6 +13,7 @@ import { promises as fs } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { addMetaListener } from './meta.js';
+import { redirectPages } from './redirect-pages.js';
 import { renderToString } from './render-to-string.js';
 
 export class OutputArtifact {}
@@ -106,6 +107,11 @@ async function renderPath(options) {
       const currentRoute = router.getCurrentRoute();
 
       addMetaListener(router, document);
+      /** @type {string[]} */
+      const routeErrors = [];
+      router.addEventListener('routeerror', (event) => {
+        routeErrors.push(event.error.message);
+      });
 
       const appElement = document.querySelector(rootSelector);
       if (!appElement) {
@@ -141,7 +147,12 @@ async function renderPath(options) {
       }
 
       const finalPath = currentRoute.get().fullPath;
-      const name = `${finalPath.replace(/^\//, '') || 'index'}.html`;
+      // Nothing was loaded: writing the empty page would replace index.html.
+      if (!finalPath) {
+        const reason = routeErrors.length ? ` ${routeErrors.join(' ')}` : '';
+        throw new Error(`Could not build the page for ${path}.${reason}`);
+      }
+      const name = htmlFileName(finalPath);
 
       const stringify = () => {
         const contents = `<!DOCTYPE html>${renderToString(document, window)}`;
@@ -165,18 +176,13 @@ async function renderPath(options) {
         new RedirectOutputArtifact('_redirects', `${redirectEntry}\n`)
       );
 
-      const normalizedPath = path === '/' ? '' : path.slice(1, -1);
-      const redirectFileName = path.endsWith('/')
-        ? `${normalizedPath ? `${normalizedPath}/` : ''}index.html`
-        : `${path.replace(/^\/+/, '')}.html`;
-
-      outputs.push(
-        new HtmlOutputArtifact(
-          redirectFileName,
-          redirectWindow,
-          () => redirectContent
-        )
+      const redirectPage = new HtmlOutputArtifact(
+        htmlFileName(path),
+        redirectWindow,
+        () => redirectContent
       );
+      redirectPages.add(redirectPage);
+      outputs.push(redirectPage);
     }
   );
 
@@ -230,7 +236,58 @@ function createVNodeFromParsedNode(node, window) {
     return document.createTextNode(node.data);
   }
   if (node instanceof Comment) return document.createComment(node.data);
-  return window.document.createMarkupNode(String(node));
+  // What is left is the doctype, which is written again in front of every
+  // page.
+  return null;
+}
+
+/**
+ * Splits a path into its pathname and the query and hash after it.
+ * @param {string} path
+ */
+function splitPath(path) {
+  const index = path.search(/[?#]/);
+  return index === -1
+    ? { pathname: path, rest: '' }
+    : { pathname: path.slice(0, index), rest: path.slice(index) };
+}
+
+/**
+ * The HTML file a path is built into: `/` and `/docs/` into an `index.html`,
+ * `/about` into `about.html`. The query and hash are not part of it.
+ *
+ * @param {string} path
+ */
+function htmlFileName(path) {
+  const pathname = splitPath(path).pathname.replace(/^\/+/, '');
+  if (pathname === '' || pathname.endsWith('/')) return `${pathname}index.html`;
+  return `${pathname}.html`;
+}
+
+/**
+ * The URL of the file a path is built into, keeping its query and hash:
+ * `/about?tab=1` is `/about.html?tab=1`, and `/` stays `/`.
+ *
+ * @param {string} path
+ */
+function builtFileUrl(path) {
+  const { pathname, rest } = splitPath(path);
+  if (pathname === '' || pathname.endsWith('/'))
+    return `${pathname || '/'}${rest}`;
+  return `${pathname}.html${rest}`;
+}
+
+/**
+ * @param {string} text
+ * @returns {string}
+ */
+function escapeHTML(text) {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 /**
@@ -238,14 +295,15 @@ function createVNodeFromParsedNode(node, window) {
  * @returns {string}
  */
 function generateRedirectHtmlContent(finalPath) {
+  const url = escapeHTML(builtFileUrl(finalPath));
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta http-equiv="refresh" content="0; url=${finalPath}.html">
+    <meta http-equiv="refresh" content="0; url=${url}">
     <title>Redirecting...</title>
 </head>
 <body>
-    <p>Redirecting to <a href="${finalPath}.html">${finalPath}</a></p>
+    <p>Redirecting to <a href="${url}">${escapeHTML(finalPath)}</a></p>
 </body>
 </html>`;
 }

@@ -11,6 +11,7 @@ import {
   __HMR_SYMBOLS,
   branchState,
   createScope,
+  getState,
   MissingScopeError,
   onSetup,
   useScopeContext,
@@ -107,7 +108,9 @@ export function onMove(callback) {
   try {
     const set = useScopeContext(UniqueScope);
     set.add(callback);
-    onSetup(() => () => set.delete(callback));
+    // Removed with the branch that registered it, even when that branch is
+    // disposed before its setup effects ever ran.
+    getState().node.addDispose(() => set.delete(callback));
   } catch (cause) {
     if (cause instanceof MissingScopeError) {
       const message = `onMove() cannot be used outside a unique subtree.`;
@@ -135,9 +138,32 @@ const retain = (inst, renderer) => {
     }
   }
 
-  const handle = inst.journey[inst.journey.length - 1][0];
-  inst.retainedNodes = renderer.getHandleNodes(handle);
+  const lastPoint = inst.journey[inst.journey.length - 1];
+  inst.retainedNodes = lastPoint ? renderer.getHandleNodes(lastPoint[0]) : [];
   return inst.retainedNodes;
+};
+
+/**
+ * Runs `teardown` once a location that could take over from the last one has
+ * had the chance to render: at the next activation, or at the latest when the
+ * current task ends. A removal that activates nothing (a For losing items, or
+ * a nested Unique whose parent already activated) would otherwise never be
+ * torn down.
+ *
+ * @param {EventTarget} host
+ * @param {() => void} teardown
+ */
+const scheduleTeardown = (host, teardown) => {
+  let done = false;
+  const run = () => {
+    if (done) return;
+    done = true;
+    host.removeEventListener('retend:activate', run);
+    clearTimeout(timer);
+    teardown();
+  };
+  host.addEventListener('retend:activate', run, { once: true });
+  const timer = setTimeout(run, 0);
 };
 
 /**
@@ -301,7 +327,7 @@ export function createUnique(renderFn) {
               return;
             if (pendingAwait && !pendingAwait.done) {
               instances.delete(key);
-              state.node.dispose();
+              state.node.destroy();
               return;
             }
             const Provider = UniqueScope.Provider;
@@ -321,9 +347,15 @@ export function createUnique(renderFn) {
             renderer.write(currentHandle, logicalNodes);
             newInstance.render = undefined;
           };
-          if (pendingAwait && !pendingAwait.done)
+          if (pendingAwait && !pendingAwait.done) {
+            // The location holds nothing until the boundary settles.
+            // Correlating it now keeps an enclosing fragment ref from
+            // exposing the group itself.
+            const [currentHandle, currentGroup] =
+              newInstance.journey[newInstance.journey.length - 1];
+            correlate(currentGroup, [], renderer, currentHandle);
             pendingAwait.finished.then(commit);
-          else commit();
+          } else commit();
         },
         isStable: false,
         retainedNodes: null,
@@ -336,14 +368,16 @@ export function createUnique(renderFn) {
       instances.set(key, newInstance);
       newInstance.render?.();
     } else {
-      instance.props.set(nextProps);
-
       // In the case where there are multiple awaiting instances, we
       // keep moving the retained nodes forward until the last location wins.
       const length = instance.journey.length;
       const move = () => {
         const instance = instances.get(key);
         if (!instance) return;
+        // The props change only once this location takes the instance, so a
+        // location still inside a pending Await does not reach into the one
+        // currently showing it.
+        instance.props.set(nextProps);
 
         if (instance.journey.length === 0) {
           // Every earlier location was torn down while this one waited for
@@ -392,11 +426,15 @@ export function createUnique(renderFn) {
         fragmentCtx?.invalidate();
       };
       if (instance.render) {
+        // Not rendered anywhere yet, so the new props can apply at once.
+        instance.props.set(nextProps);
         instance.journey = [[handle, group, nextProps, fragmentCtx]];
         /** @type {{ handle: any }} */ (instance.state.data).handle = handle;
         instance.pendingAwait = awaitCtx;
         instance.render();
       } else if (awaitCtx && !awaitCtx.done) {
+        // See render(): the location stays empty until its boundary settles.
+        correlate(group, [], renderer, handle);
         const waiting = instance;
         waiting.pendingMoves++;
         awaitCtx.finished.then(() => {
@@ -416,7 +454,9 @@ export function createUnique(renderFn) {
 
     /** @param {UniqueCtx} ended */
     const endJourney = (ended) => {
-      ended.state.node.dispose();
+      // The instance is gone for good: detach its node from the location that
+      // first created it, instead of leaving it there to be reused.
+      ended.state.node.destroy();
       restore(ended, renderer, null);
       if (instances.get(key) === ended) instances.delete(key);
     };
@@ -435,8 +475,8 @@ export function createUnique(renderFn) {
           }
           return;
         }
-        const isLastHandle =
-          instance.journey[instance.journey.length - 1][0] === handle;
+        const lastPoint = instance.journey[instance.journey.length - 1];
+        const isLastHandle = lastPoint !== undefined && lastPoint[0] === handle;
         if (isLastHandle) retain(instance, renderer);
 
         const teardown = () => {
@@ -470,7 +510,7 @@ export function createUnique(renderFn) {
         };
         const hasRestoreTarget = instance.journey.length > 1;
         if (hasRestoreTarget) queueMicrotask(teardown);
-        else host.addEventListener('retend:activate', teardown, { once: true });
+        else scheduleTeardown(host, teardown);
       };
     });
 

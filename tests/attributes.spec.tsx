@@ -36,12 +36,132 @@ const runTests = () => {
     offset.set(20);
     expect(group?.getAttribute('transform')).toBe('translate(20 0)');
   });
+
+  it('should remove a hyphenated attribute when its reactive camelCase prop is cleared', () => {
+    const width = Cell.source<number | undefined>(2);
+    const element = render(
+      <svg>
+        <path strokeWidth={width} />
+      </svg>
+    );
+    const path = element.querySelector('path');
+
+    expect(String(path?.getAttribute('stroke-width'))).toBe('2');
+    width.set(undefined);
+    expect(path?.getAttribute('stroke-width')).toBeNull();
+  });
+
+  it('should write camelCase HTML props as their lowercase attributes', () => {
+    const element = render(
+      <form noValidate encType="text/plain">
+        <input readOnly maxLength={3} />
+        <table>
+          <tbody>
+            <tr>
+              <td colSpan={2} rowSpan={3} />
+            </tr>
+          </tbody>
+        </table>
+        <img srcSet="a.png 1x" crossOrigin="anonymous" />
+      </form>
+    );
+    const input = element.querySelector('input');
+    const cell = element.querySelector('td');
+    const image = element.querySelector('img');
+
+    expect(element.getAttribute('novalidate')).not.toBeNull();
+    expect(element.getAttribute('enctype')).toBe('text/plain');
+    expect(input?.getAttribute('readonly')).not.toBeNull();
+    expect(input?.getAttribute('read-only')).toBeNull();
+    expect(String(cell?.getAttribute('colspan'))).toBe('2');
+    expect(String(cell?.getAttribute('rowspan'))).toBe('3');
+    expect(image?.getAttribute('srcset')).toBe('a.png 1x');
+    expect(image?.getAttribute('crossorigin')).toBe('anonymous');
+  });
 };
 
 describe('Attributes', () => {
   describe('Browser', () => {
     browserSetup();
     runTests();
+
+    it('should show a reactive value after the user has typed in the field', () => {
+      const text = Cell.source('hello');
+      const input = render(<input value={text} />) as HTMLInputElement;
+
+      // The user types, so the attribute no longer sets what is shown.
+      input.value = 'typed';
+      text.set('');
+      expect(input.value).toBe('');
+      text.set('again');
+      expect(input.value).toBe('again');
+    });
+
+    it('should keep what the user typed until the value changes', () => {
+      const text = Cell.source('hello');
+      const label = Cell.source('a');
+      const input = render(
+        <input value={text} aria-label={label} />
+      ) as HTMLInputElement;
+
+      input.value = 'typed';
+      label.set('b');
+      expect(input.value).toBe('typed');
+    });
+
+    it('should check and uncheck a box after the user has clicked it', () => {
+      const checked = Cell.source(false);
+      const box = render(
+        <input type="checkbox" checked={checked} />
+      ) as HTMLInputElement;
+
+      box.click();
+      expect(box.checked).toBe(true);
+      checked.set(true);
+      checked.set(false);
+      expect(box.checked).toBe(false);
+    });
+
+    it('should select the option matching a select value', () => {
+      const choice = Cell.source('b');
+      const select = render(
+        <select value={choice}>
+          <option value="a">A</option>
+          <option value="b">B</option>
+          <option value="c">C</option>
+        </select>
+      ) as HTMLSelectElement;
+
+      expect(select.value).toBe('b');
+      choice.set('c');
+      expect(select.value).toBe('c');
+    });
+
+    it('should set the value of a textarea', () => {
+      const text = Cell.source('first');
+      const textarea = render(<textarea value={text} />) as HTMLTextAreaElement;
+
+      expect(textarea.value).toBe('first');
+      textarea.value = 'typed';
+      text.set('second');
+      expect(textarea.value).toBe('second');
+    });
+
+    it('should leave a reactive CSS variable unset while its value is empty', () => {
+      const accent = Cell.source<string | undefined>(undefined);
+      const element = render(
+        <div style={{ '--accent': accent, color: accent }} />
+      ) as HTMLElement;
+      window.document.body.append(element);
+
+      expect(element.getAttribute('style')).not.toContain('undefined');
+      expect(
+        getComputedStyle(element).getPropertyValue('--accent').trim()
+      ).toBe('');
+
+      accent.set('red');
+      expect(element.style.getPropertyValue('--accent')).toBe('red');
+    });
 
     it('should reactively replace and remove event listeners', () => {
       const clicks = Cell.source(0);

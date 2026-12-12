@@ -2,7 +2,7 @@ import type { VNode } from 'retend-server/v-dom';
 import type { DOMRenderer } from 'retend-web';
 
 import { Cell, If, getActiveRenderer } from 'retend';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   type NodeLike,
@@ -142,6 +142,42 @@ const runTests = () => {
       );
       const result = renderer.render(App) as NodeLike;
       expect(getTextContent(result)).toBe('True');
+    }
+  });
+
+  it('should log an error instead of throwing when given null instead of branches', () => {
+    const renderer = getActiveRenderer();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const App = () => (
+        <div>
+          {If(true, null as never)}
+          {If(Cell.source(true), null as never)}
+        </div>
+      );
+      const result = renderer.render(App) as NodeLike;
+      expect(getTextContent(result)).toBe('');
+      expect(error).toHaveBeenCalledTimes(2);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('should render nothing, without an error, when a one-branch object does not match', () => {
+    const renderer = getActiveRenderer();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const App = () => (
+        <div>
+          {If(false, { true: () => <span>yes</span> })}
+          {If(true, { false: () => <span>no</span> })}
+        </div>
+      );
+      const result = renderer.render(App) as NodeLike;
+      expect(getTextContent(result)).toBe('');
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
     }
   });
 };

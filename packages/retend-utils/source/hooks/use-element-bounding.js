@@ -93,20 +93,25 @@ export function useElementBounding(elementRef, options = {}) {
   const bottom = Cell.source(0);
   const left = Cell.source(0);
 
+  const resetValues = () => {
+    Cell.batch(() => {
+      width.set(0);
+      height.set(0);
+      x.set(0);
+      y.set(0);
+      top.set(0);
+      right.set(0);
+      bottom.set(0);
+      left.set(0);
+    });
+  };
+
   const recalculate = () => {
+    frame = undefined;
     const element = elementRef.get();
 
     if (!element) {
-      if (reset) {
-        width.set(0);
-        height.set(0);
-        x.set(0);
-        y.set(0);
-        top.set(0);
-        right.set(0);
-        bottom.set(0);
-        left.set(0);
-      }
+      if (reset) resetValues();
       return;
     }
 
@@ -124,11 +129,13 @@ export function useElementBounding(elementRef, options = {}) {
     left.set(rect.left);
   };
 
+  /** @type {number | undefined} */
+  let frame;
   const update = () => {
     if (updateTiming === 'sync') {
       recalculate();
-    } else {
-      requestAnimationFrame(recalculate);
+    } else if (frame === undefined) {
+      frame = requestAnimationFrame(recalculate);
     }
   };
 
@@ -198,6 +205,12 @@ export function useElementBounding(elementRef, options = {}) {
     update();
 
     return () => {
+      // A frame still waiting would measure the removed element.
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+        frame = undefined;
+      }
+      if (reset) resetValues();
       element.removeEventListener('animationstart', update);
       element.removeEventListener('animationcancel', update);
       element.removeEventListener('animationiteration', update);

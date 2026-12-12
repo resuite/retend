@@ -23,15 +23,38 @@ function createSwitch(value, cases, defaultCase, key) {
     }
 
     /** @param {any} current */
-    const select = (current) => (key === null ? current : current[key]);
-    if (!Cell.isCell(value)) {
-      const caller = cases[select(value)];
-      if (caller)
-        return renderer.handleComponent(caller, key === null ? [] : [value]);
-      return defaultCase
-        ? renderer.handleComponent(defaultCase, [value])
-        : undefined;
-    }
+    const select = (current) => (key === null ? current : current?.[key]);
+    /**
+     * The case for a discriminant, if `cases` defines one itself. Inherited
+     * properties do not count, so a value such as "toString" falls through to
+     * the default case instead of calling an Object.prototype method.
+     * @param {any} discriminant
+     */
+    const caseFor = (discriminant) => {
+      if (discriminant === null || discriminant === undefined) return;
+      if (!Object.hasOwn(cases, discriminant)) return;
+      const caller = cases[discriminant];
+      return typeof caller === 'function' ? caller : undefined;
+    };
+    /**
+     * Renders the selected case. A case of `Switch` takes no arguments (the
+     * discriminant is already known); a case of `Switch.OnProperty` and the
+     * default case receive the value.
+     * @param {any} current
+     * @param {any} [snapshot]
+     */
+    const renderCase = (current, snapshot) => {
+      const caller = caseFor(select(current));
+      if (caller) {
+        const args = key === null ? [] : [current];
+        return renderer.handleComponent(caller, args, snapshot);
+      }
+      if (defaultCase) {
+        return renderer.handleComponent(defaultCase, [current], snapshot);
+      }
+    };
+
+    if (!Cell.isCell(value)) return renderCase(value);
 
     // See If: a promise can settle after this Switch is gone.
     let alive = true;
@@ -45,9 +68,8 @@ function createSwitch(value, cases, defaultCase, key) {
     /** @param {any} current */
     const callback = (current) =>
       withState(snapshot, () => {
-        const caller = cases[select(current)] || defaultCase;
-        if (!caller) return [];
-        return [renderer.handleComponent(caller, [current], snapshot)].flat();
+        const nodes = renderCase(current, snapshot);
+        return nodes === undefined ? [] : [nodes].flat();
       });
     /** @param {any} nextValue */
     const processValueChange = (nextValue) => {
@@ -59,18 +81,30 @@ function createSwitch(value, cases, defaultCase, key) {
       snapshot.node.activate();
     };
 
+    // Only the latest value may render: a promise that settles after a newer
+    // value arrived would replace the live case with a stale one.
+    let version = 0;
+    /** @param {any} nextValue */
+    const onValue = (nextValue) => {
+      const current = ++version;
+      if (!(nextValue instanceof Promise)) return processValueChange(nextValue);
+      nextValue.then((resolved) => {
+        if (current === version) processValueChange(resolved);
+      });
+    };
+
     // It is important that the listener is registered first.
-    value.listen((nextValue) => {
-      if (nextValue instanceof Promise) nextValue.then(processValueChange);
-      else processValueChange(nextValue);
-    });
+    value.listen(onValue);
 
     const initialValue = value.get();
     const group = renderer.createGroup();
     const handle = renderer.createGroupHandle(group);
     snapshot.data = { handle };
     if (initialValue instanceof Promise) {
-      initialValue.then(processValueChange);
+      onValue(initialValue);
+      // Nothing is rendered until the promise settles. Correlating the empty
+      // group keeps an enclosing fragment ref from exposing the group itself.
+      fragmentCtx?.correlate(group, [], handle);
       return group;
     }
     const nodes = callback(initialValue);

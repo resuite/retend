@@ -1,4 +1,9 @@
-const query = '?retend-rspack-hmr-proxy';
+const marker = 'retend-rspack-hmr-proxy';
+
+// A default export written as `export default …` or in an export list, such as
+// `export { App as default }`.
+const defaultExportPattern =
+  /\bexport\s+default\b|\bexport\s*\{[^}]*\bas\s+default\b/;
 
 /**
  * @this {{ resourcePath: string, resourceQuery: string, mode: string }}
@@ -10,7 +15,8 @@ module.exports = function retendRspackLoader(source) {
     return source;
   }
 
-  if (this.resourceQuery === query) {
+  const params = new URLSearchParams(this.resourceQuery.replace(/^\?/, ''));
+  if (params.has(marker)) {
     return source;
   }
 
@@ -27,8 +33,13 @@ module.exports = function retendRspackLoader(source) {
     return source;
   }
 
-  const proxy = JSON.stringify(`${this.resourcePath}${query}`);
-  const hasDefaultExport = /\bexport\s+default\b/.test(source);
+  // The proxy keeps the module's own query, so the module it loads is the
+  // same one that was imported.
+  const proxyQuery = this.resourceQuery
+    ? `${this.resourceQuery}&${marker}`
+    : `?${marker}`;
+  const proxy = JSON.stringify(`${this.resourcePath}${proxyQuery}`);
+  const hasDefaultExport = defaultExportPattern.test(source);
   const defaultExport = hasDefaultExport
     ? `export default __RETEND_HMR_MODULE__.default;`
     : '';

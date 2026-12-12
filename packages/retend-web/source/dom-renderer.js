@@ -7,6 +7,7 @@ import {
   branchState,
   createNodesFromTemplate,
   createScope,
+  linkNodes,
   normalizeJsxChild,
   withState,
   onConnected,
@@ -18,6 +19,7 @@ import {
 
 import * as Ops from './dom-ops.js';
 import { withHMRBoundaries } from './plugins/hmr.js';
+import { restoreSelectValue } from './utils.js';
 
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
@@ -163,13 +165,19 @@ export class DOMRenderer {
    * @param {Node[]} newContent
    */
   write(segment, newContent) {
-    const nodes = newContent.flatMap((node) =>
-      this.isGroup(node) ? this.#getFragmentChildren(node) : node
-    );
     const state = /** @type {HydrationHandleState | undefined} */ (
       getHydrationData(segment)
     );
     const hydrating = Boolean(this.#hydration?.frame);
+    const nodes = newContent
+      .flatMap((node) =>
+        this.isGroup(node) ? this.#getFragmentChildren(node) : node
+      )
+      .map((node) =>
+        Ops.isShadowRootFragment(node) && hydrating && !state?.client
+          ? this.#bindShadowSlotInRange(node, segment)
+          : Ops.shadowSlotFor(node, this)
+      );
 
     if (hydrating && state?.phase) {
       if (state.phase === 3) {
@@ -191,7 +199,8 @@ export class DOMRenderer {
       throw new HydrationMismatchError('Unexpected dynamic range content.');
     }
 
-    const result = Ops.write(segment, nodes);
+    const result = Ops.write(segment, nodes, this);
+    restoreSelectValue(segment[0].parentNode);
     if (state?.fragment) {
       hydrationData(state.fragment).children = [
         segment[0],
@@ -214,8 +223,15 @@ export class DOMRenderer {
       getHydrationData(segment)
     );
     if (this.#hydration?.frame) {
-      for (const { nodes } of options.newCache.values()) {
-        for (const node of nodes) {
+      for (const value of options.newCache.values()) {
+        if (value.nodes.some(Ops.isShadowRootFragment)) {
+          value.nodes = value.nodes.map((node) =>
+            Ops.isShadowRootFragment(node) && !state?.client
+              ? this.#bindShadowSlotInRange(node, segment)
+              : Ops.shadowSlotFor(node, this)
+          );
+        }
+        for (const node of value.nodes) {
           if (!this.#isClaimed(node) && !node.isConnected && !state?.client) {
             throw new HydrationMismatchError('Unexpected list content.');
           }
@@ -229,6 +245,7 @@ export class DOMRenderer {
     }
 
     const result = Ops.reconcile(segment, options, this);
+    restoreSelectValue(segment[0].parentNode);
     if (state?.fragment) {
       hydrationData(state.fragment).children =
         this.#getHandleRangeNodes(segment);
@@ -283,12 +300,15 @@ export class DOMRenderer {
     }
 
     try {
+      // Components hydrated from server HTML have no hot-reload boundary:
+      // the server does not render one, so there would be none to claim.
+      const hydratingHere = Boolean(this.#hydration?.frame);
       // @ts-expect-error: Vite types are not ingrained
-      if (import.meta.env?.DEV) {
+      if (import.meta.env?.DEV && !hydratingHere) {
         return withHMRBoundaries(tagname, props, fileData, this);
       }
       // @ts-expect-error: Rspack types are not ingrained
-      if (import.meta.webpackHot) {
+      if (import.meta.webpackHot && !hydratingHere) {
         return withHMRBoundaries(tagname, props, fileData, this);
       }
       const nodes = createNodesFromTemplate(tagname(...props), this);
@@ -310,37 +330,20 @@ export class DOMRenderer {
     const parentNode = this.#childrenContainer(
       /** @type {Element | DocumentFragment | ShadowRoot} */ (_parentNode)
     );
-    const hydration = this.#hydration;
-
-    if (hydration?.frame && childNode instanceof Ops.ShadowRootFragment) {
-      const HTMLElementCtor = /** @type {typeof HTMLElement | undefined} */ (
-        /** @type {*} */ (this.host).HTMLElement
-      );
-      if (HTMLElementCtor && parentNode instanceof HTMLElementCtor) {
-        const elementParent = /** @type {HTMLElement} */ (parentNode);
-        const shadowRoot =
-          elementParent.shadowRoot ??
-          elementParent.attachShadow({ mode: 'open' });
-        const frame = {
-          parent: shadowRoot,
-          nextChild: shadowRoot.firstChild,
-          parentFrame: /** @type {HydrationFrame} */ (hydration.frame),
-        };
-        hydration.frame = frame;
-        try {
-          return Ops.appendShadowRoot(elementParent, childNode, this);
-        } finally {
-          hydration.frame = frame.parentFrame;
-        }
-      }
-    }
-
-    const shadowRoot = Ops.appendShadowRoot(parentNode, childNode, this);
-    if (shadowRoot) return shadowRoot;
-    if (hydration?.frame)
+    if (this.#hydration?.frame)
       return this.#appendDuringHydration(parentNode, childNode);
 
-    parentNode.append(...[childNode].flat().filter(Boolean));
+    // A ShadowRoot takes its place as a marker.
+    const children = [childNode]
+      .flat()
+      .filter(Boolean)
+      .map((child) => Ops.shadowSlotFor(child, this));
+    const inserted = children.flatMap((child) =>
+      this.isGroup(child) ? Array.from(child.childNodes) : child
+    );
+    parentNode.append(...children);
+    Ops.syncShadowSlots(inserted, this);
+    restoreSelectValue(parentNode);
     return parentNode;
   }
 
@@ -423,7 +426,10 @@ export class DOMRenderer {
         return element.namespaceURI === ns && element.localName === tagname;
       }, `expected <${tagname}>`);
       const element = /** @type {JsxElement} */ (claimed);
-      if (props?.dangerouslySetInnerHTML?.__html !== undefined) {
+      // Content set as raw HTML is not rendered from children, so it is not
+      // claimed node by node, whether given as an object or in a Cell.
+      const innerHTML = props?.dangerouslySetInnerHTML;
+      if (Cell.isCell(innerHTML) || innerHTML?.__html !== undefined) {
         hydrationData(element).claim.opaque = true;
       }
       if (hasChildren)
@@ -480,7 +486,11 @@ export class DOMRenderer {
    * @returns {child is Node}
    */
   isNode(child) {
-    return child instanceof Node || child instanceof Ops.ShadowRootFragment;
+    // Nodes of this renderer's window, which can be an iframe's.
+    const NodeCtor = /** @type {typeof Node} */ (
+      /** @type {*} */ (this.host).Node
+    );
+    return child instanceof NodeCtor || child instanceof Ops.ShadowRootFragment;
   }
 
   /**
@@ -588,7 +598,22 @@ export class DOMRenderer {
       .filter(Boolean)
       .flatMap((child) =>
         this.isGroup(child) ? this.#getFragmentChildren(child) : child
-      );
+      )
+      .map((child) => {
+        if (!Ops.isShadowRootFragment(child)) return child;
+        if (child.marker) return child.marker;
+        // Siblings can be claimed before a ShadowRoot is appended, so it
+        // takes its marker by position: among the element's children, or
+        // for a group, in the part of the tree being hydrated.
+        if (parentNode.nodeType === ELEMENT_NODE) {
+          return this.#bindShadowSlotIn(child, parentNode.firstChild, null);
+        }
+        const frame = /** @type {HydrationFrame} */ (this.#hydration?.frame);
+        const first = frame.start
+          ? frame.start.nextSibling
+          : frame.parent.firstChild;
+        return this.#bindShadowSlotIn(child, first, frame.end ?? null);
+      });
 
     if (parentNode.nodeType === DOCUMENT_FRAGMENT_NODE) {
       if (
@@ -614,6 +639,131 @@ export class DOMRenderer {
       else parentNode.append(child);
     }
     return parentNode;
+  }
+
+  /**
+   * Takes the server's marker for a ShadowRoot that is written into a range
+   * (the content of an `If`, an item of a `For`) after its siblings were
+   * claimed.
+   *
+   * @param {Ops.ShadowRootFragment} fragment
+   * @param {DOMHandle} segment
+   * @returns {Comment}
+   */
+  #bindShadowSlotInRange(fragment, segment) {
+    if (fragment.marker) return fragment.marker;
+    return this.#bindShadowSlotIn(fragment, segment[0].nextSibling, segment[1]);
+  }
+
+  /**
+   * Takes the first marker from `first` up to `end`, outside nested ranges,
+   * that no ShadowRoot has taken yet. ShadowRoots are hydrated in the order
+   * they appear at one level; those inside a nested range (an `If`, an
+   * `Await`) take their markers when that range is hydrated.
+   *
+   * @param {Ops.ShadowRootFragment} fragment
+   * @param {ChildNode | null} first
+   * @param {ChildNode | null} end
+   * @returns {Comment}
+   */
+  #bindShadowSlotIn(fragment, first, end) {
+    let depth = 0;
+    for (let node = first; node && node !== end; node = node.nextSibling) {
+      if (node.nodeType !== COMMENT_NODE) continue;
+      const text = node.textContent;
+      if (text === 'retend:range-start') depth++;
+      else if (text === 'retend:range-end') depth--;
+      else if (
+        depth === 0 &&
+        text === Ops.SHADOW_MARKER &&
+        !Ops.isRegisteredShadowSlot(node)
+      ) {
+        return this.#hydrateShadowSlot(fragment, /** @type {Comment} */ (node));
+      }
+    }
+    throw new HydrationMismatchError(
+      'Hydration error: expected a shadow root.'
+    );
+  }
+
+  /**
+   * Claims a ShadowRoot's children from the shadow root the server rendered.
+   * The ShadowRoots of one element hold their children there in the order of
+   * their markers, each between its own start and end comments.
+   *
+   * @param {Ops.ShadowRootFragment} fragment
+   * @param {Comment} marker
+   * @returns {Comment}
+   */
+  #hydrateShadowSlot(fragment, marker) {
+    const hydration = /** @type {HydrationContext} */ (this.#hydration);
+    const host = /** @type {HTMLElement} */ (marker.parentNode);
+    const HTMLElementCtor = /** @type {typeof HTMLElement} */ (
+      /** @type {*} */ (this.host).HTMLElement
+    );
+    const shadowRoot = host instanceof HTMLElementCtor ? host.shadowRoot : null;
+    if (!shadowRoot) {
+      throw new HydrationMismatchError(
+        'Hydration error: expected a shadow root.'
+      );
+    }
+
+    let index = 0;
+    for (const node of host.childNodes) {
+      if (node === marker) break;
+      if (Ops.isShadowMarker(node)) index++;
+    }
+    /** @type {ChildNode | null} */
+    let start = null;
+    for (const node of shadowRoot.childNodes) {
+      const isStart =
+        node.nodeType === COMMENT_NODE && node.textContent === Ops.SHADOW_START;
+      if (isStart && index-- === 0) {
+        start = node;
+        break;
+      }
+    }
+    let end = start?.nextSibling ?? null;
+    while (
+      end &&
+      !(end.nodeType === COMMENT_NODE && end.textContent === Ops.SHADOW_END)
+    ) {
+      end = end.nextSibling;
+    }
+    if (!start || !end) {
+      throw new HydrationMismatchError(
+        'Hydration error: expected a shadow root.'
+      );
+    }
+
+    this.#markClaimed(marker);
+    this.#markClaimed(start);
+    this.#markClaimed(end);
+    /** @type {HydrationFrame} */
+    const frame = {
+      parent: shadowRoot,
+      nextChild: start.nextSibling,
+      end: /** @type {Comment} */ (end),
+      parentFrame: /** @type {HydrationFrame} */ (hydration.frame),
+    };
+    hydration.frame = frame;
+    try {
+      withState(fragment.state, () =>
+        linkNodes(shadowRoot, fragment.props.children, this)
+      );
+    } finally {
+      hydration.frame = frame.parentFrame ?? null;
+    }
+
+    Ops.registerShadowSlot({
+      marker,
+      start,
+      end,
+      holder: this.host.document.createDocumentFragment(),
+      host,
+    });
+    fragment.marker = marker;
+    return marker;
   }
 
   /**
@@ -726,11 +876,14 @@ export class DOMRenderer {
     if (node && node.parentNode !== frame.parent) {
       throw new HydrationMismatchError('Hydration cursor was displaced.');
     }
+    // A ShadowRoot whose siblings are claimed before it (the content of an
+    // `If`, say) takes its marker later, by position (#bindShadowSlotInRange).
     while (
       node?.nodeType === COMMENT_NODE &&
-      node.textContent === 'retend:text-separator'
+      (node.textContent === 'retend:text-separator' ||
+        node.textContent === Ops.SHADOW_MARKER)
     ) {
-      this.#markClaimed(node);
+      if (node.textContent !== Ops.SHADOW_MARKER) this.#markClaimed(node);
       node = node.nextSibling;
     }
     return (frame.nextChild = node);

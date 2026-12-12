@@ -47,6 +47,31 @@ export * from './events.js';
 /** @type {Scope<RouterData>} */
 const RouterScope = createScope('retend:Router');
 
+/**
+ * How a navigation changes the router's history: `push` adds an entry,
+ * `replace` swaps the current one, `back` returns to the previous one, and
+ * `sync` adopts a URL the browser has already moved to.
+ * @typedef {'push' | 'replace' | 'back' | 'sync'} NavigationMode
+ */
+
+/**
+ * Removes a `.html` extension from a path's pathname and keeps its query and
+ * hash whole, including any `?` inside them.
+ * @param {string} rawPath
+ */
+function normalizePath(rawPath) {
+  const hashIndex = rawPath.indexOf('#');
+  const hash = hashIndex === -1 ? '' : rawPath.slice(hashIndex);
+  const beforeHash = hashIndex === -1 ? rawPath : rawPath.slice(0, hashIndex);
+  const queryIndex = beforeHash.indexOf('?');
+  // An empty query (`/page?`) is dropped, as the URL would show it.
+  const search = queryIndex === -1 ? '' : beforeHash.slice(queryIndex);
+  let pathname =
+    queryIndex === -1 ? beforeHash : beforeHash.slice(0, queryIndex);
+  if (pathname.endsWith('.html')) pathname = pathname.slice(0, -5);
+  return pathname + (search === '?' ? '' : search) + hash;
+}
+
 // ----------
 /** A client-side router for building dynamic web applications.
  *
@@ -79,7 +104,24 @@ export class Router extends EventTarget {
   /** @type {string | null} */
   #lock = null;
   #currentPath;
-  #isNavigating = false;
+  /** Navigations started and not yet finished, redirects included. */
+  #pendingNavigations = 0;
+  /**
+   * Incremented by every navigation request. A navigation that finds a newer
+   * one has started stops before it changes anything, so the last request
+   * wins however long each one takes.
+   */
+  #navigationId = 0;
+  /**
+   * The newest navigation while it runs: where it goes, and a promise that
+   * settles when it is done.
+   * @type {{ path: string, done: Promise<void> } | null}
+   */
+  #latestNavigation = null;
+  /** Set by a redirect so the navigation it starts keeps the redirect count. */
+  #redirecting = false;
+  /** Whether a view transition's update callback is running. */
+  #inViewTransition = false;
   /** @type {string[]} */
   #history = [];
   /** @type {RouterMiddleware[]} */
@@ -101,7 +143,7 @@ export class Router extends EventTarget {
   Link = Link;
 
   get isNavigating() {
-    return this.#isNavigating;
+    return this.#pendingNavigations > 0;
   }
 
   get title() {
@@ -124,6 +166,7 @@ export class Router extends EventTarget {
       query: new URLSearchParams(),
       fullPath: '',
       params: new Map(),
+      metadata: new Map(),
       hash: null,
     });
     this.#currentPath = Cell.source(initialPath);
@@ -146,37 +189,63 @@ export class Router extends EventTarget {
   }
 
   /**
+   * Runs a navigation's update, inside a view transition when they are
+   * enabled. A navigation that starts while a transition's update is running
+   * (a redirect, say) runs inside that transition instead of starting another,
+   * which would skip it.
+   *
    * @param {() => Promise<void>} callback
    * @param {string[]} transitionTypes
    */
   async #startTransition(callback, transitionTypes) {
-    // TODO: This assumes that the current active renderer is DOMRenderer
-    const renderer = getActiveRenderer();
-    const window = /** @type {Window} */ (renderer.host);
+    // The router can run without a renderer, or with one whose host has no
+    // document (GPUI, the server); those navigate without a transition.
+    const host = /** @type {Window | undefined} */ (getActiveRenderer()?.host);
+    const document = host && 'document' in host ? host.document : undefined;
     if (
       this.useViewTransitions &&
-      'document' in window &&
-      'startViewTransition' in window.document
+      !this.#inViewTransition &&
+      document &&
+      'startViewTransition' in document
     ) {
-      const transition = window.document.startViewTransition(callback);
-      transition.updateCallbackDone.then(() => {
-        for (const type of transitionTypes) transition.types?.add(type);
+      const transition = document.startViewTransition(async () => {
+        this.#inViewTransition = true;
+        try {
+          await callback();
+        } finally {
+          this.#inViewTransition = false;
+        }
       });
-      await transition.finished;
+      // A skipped transition rejects `ready`, which nothing else waits on.
+      transition.ready.catch(() => {});
+      transition.updateCallbackDone.then(
+        () => {
+          for (const type of transitionTypes) transition.types?.add(type);
+        },
+        () => {}
+      );
+      // The navigation fails with the update's own error, as it does
+      // without a transition.
+      await transition.updateCallbackDone;
+      await transition.finished.catch(() => {});
     } else await callback();
     // Waits for whatever effects have been scheduled to settle.
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
   /**
+   * Runs the middlewares for a matched path. Returns the path to load: the
+   * same path, a path a middleware redirected to (whose own navigation runs
+   * the middlewares for it), or `undefined` when there were too many
+   * redirects.
+   *
    * @param {string} path
    * @param {MatchResult<ComponentOrComponentLoader>} matchResult
    * @param {MatchedRoute<ComponentOrComponentLoader>} targetMatch
-   * @param {RouteData | null} [workingPath]
-   * @returns {Promise<string | undefined>} The final path to navigate to or preload.
+   * @returns {Promise<string | undefined>}
    */
-  async #runMiddlewares(path, matchResult, targetMatch, workingPath) {
-    const currentPath = workingPath ?? this.#currentPath.get();
+  async #runMiddlewares(path, matchResult, targetMatch) {
+    const currentPath = this.#currentPath.get();
     /** @type {typeof currentPath | null} */
     const sourcePath = currentPath
       ? {
@@ -204,36 +273,26 @@ export class Router extends EventTarget {
       to: targetPath,
     };
     for (const middleware of this.#middlewares) {
-      const middlewareResponse = await middleware.callback(middlewareArgs);
-      if (middlewareResponse instanceof RouterMiddlewareResponse) {
-        if (middlewareResponse.type === 'redirect') {
-          // Block deep redirects
-          if (this.#redirectStackCount >= this.#maxRedirects) {
-            const message = `Your router redirected too many times (${
-              this.#maxRedirects
-            }). This is probably due to a circular redirect in your route configuration.`;
-            console.warn(message);
-
-            return;
-          }
-          // Ignore same-path redirects
-          if (middlewareResponse.path === path) {
-            continue;
-          }
-          this.#redirectStackCount++;
-          const nextMatchResult = await this.#routeTree.match(
-            middlewareResponse.path
-          );
-          const nextTargetMatch = nextMatchResult.leaf();
-          if (nextTargetMatch === null) return middlewareResponse.path;
-          return this.#runMiddlewares(
-            middlewareResponse.path,
-            nextMatchResult,
-            nextTargetMatch,
-            workingPath
-          );
-        }
+      const response = await middleware.callback(middlewareArgs);
+      if (
+        !(response instanceof RouterMiddlewareResponse) ||
+        response.type !== 'redirect'
+      ) {
+        continue;
       }
+      // Ignore same-path redirects
+      if (response.path === path) continue;
+      // Block deep redirects. The count covers route and middleware
+      // redirects alike, across every hop of one navigation.
+      if (this.#redirectStackCount >= this.#maxRedirects) {
+        const message = `Your router redirected too many times (${
+          this.#maxRedirects
+        }). This is probably due to a circular redirect in your route configuration.`;
+        console.warn(message);
+        return;
+      }
+      this.#redirectStackCount++;
+      return response.path;
     }
     return path;
   }
@@ -242,12 +301,11 @@ export class Router extends EventTarget {
    * Loads the matching routes for a path.
    * @param {Object} options
    * @param {string} options.rawPath
-   * @param {boolean} [options.navigate]
-   * @param {boolean} [options.replace]
+   * @param {NavigationMode} options.mode
    * @param {boolean} [options.forceLoad]
    */
   async #load(options) {
-    const { rawPath, forceLoad, navigate, replace } = options;
+    const { rawPath, forceLoad, mode } = options;
     if (this.#lock && rawPath !== this.#lock) {
       const event = new RouteLockPreventedEvent(this.#lock, rawPath);
       this.dispatchEvent(event);
@@ -256,12 +314,23 @@ export class Router extends EventTarget {
     }
     if (rawPath === '#') return;
 
-    const [pathRoot, pathQuery] = rawPath.split('?');
-    let path = pathRoot.endsWith('.html') ? pathRoot.slice(0, -5) : pathRoot;
-    if (pathQuery) path += `?${pathQuery}`;
-    if (this.#currentPath.get()?.fullPath === path && !forceLoad) return;
+    const path = normalizePath(rawPath);
+    const latest = this.#latestNavigation;
+    if (latest?.path === path && !forceLoad) {
+      // The newest navigation already goes here (the page's `load` and
+      // `DOMContentLoaded` both sync, say): this request waits for it
+      // instead of starting over.
+      await latest.done;
+      return;
+    }
+    if (this.#currentPath.get()?.fullPath === path && !forceLoad) {
+      // Staying here is the newest request: a navigation still in flight to
+      // somewhere else (the browser went back while it loaded) must not land.
+      this.#navigationId++;
+      this.#latestNavigation = null;
+      return;
+    }
 
-    const oldHistoryLength = this.#history.length;
     const transitionTypes = /** @type {string[]} */ ([]);
 
     const from = this.#getCurrentPath();
@@ -270,21 +339,33 @@ export class Router extends EventTarget {
     this.dispatchEvent(beforeEvent);
     if (beforeEvent.defaultPrevented) return;
 
+    const navigationId = ++this.#navigationId;
     const callback = async () => {
-      const wasLoaded = await this.#update(path, replace, transitionTypes);
-      if (navigate && wasLoaded) {
+      const loaded = await this.#update(
+        path,
+        mode,
+        transitionTypes,
+        navigationId
+      );
+      if (mode !== 'sync' && loaded) {
         const event = new RouteLoadCompletedEvent({
           fullPath: this.#currentPath.get().fullPath,
-          oldHistoryLength,
+          oldHistoryLength: loaded.oldHistoryLength,
           newHistoryLength: this.#history.length,
-          replace: Boolean(replace),
+          replace: mode === 'replace',
           title: this.#title,
         });
         this.dispatchEvent(event);
       }
     };
 
-    await this.#startTransition(callback, transitionTypes);
+    const done = this.#startTransition(callback, transitionTypes);
+    this.#latestNavigation = { path, done };
+    try {
+      await done;
+    } finally {
+      if (this.#navigationId === navigationId) this.#latestNavigation = null;
+    }
   }
 
   #getCurrentPath() {
@@ -339,6 +420,8 @@ export class Router extends EventTarget {
     }
 
     await Promise.all(unwrapPromises);
+    // Picks up metadata of components that were lazy when the path matched;
+    // metadata already collected for the match is not computed again.
     await matchResult.collectMetadata();
     return {
       chain: chain.filter(Boolean),
@@ -347,48 +430,40 @@ export class Router extends EventTarget {
   }
 
   /**
-   * Discerns the direction of navigation based on the current stack.
+   * Records a loaded path in the internal history stack and returns the
+   * direction of the navigation.
+   *
+   * - `replace` swaps the current entry.
+   * - `back` returns to the previous entry.
+   * - `sync` adopts a URL the browser moved to on its own: the previous
+   *   entry means the browser went back; anything else is a new entry.
+   * - `push` adds an entry, or in stack mode returns to an earlier one.
    *
    * @param {string} targetPath
-   * @param {boolean} [replace]
+   * @param {NavigationMode} mode
    * @returns {'forwards' | 'backwards' | 'neutral'}
    */
-  #calculateDirection(targetPath, replace) {
-    const currentPath = this.#history.at(-1);
-    if (currentPath === targetPath) return 'neutral';
-    if (replace) return 'neutral';
-
+  #commitHistory(targetPath, mode) {
+    const history = this.#history;
+    if (mode === 'replace') {
+      history.pop();
+      history.push(targetPath);
+      return 'neutral';
+    }
+    if ((mode === 'back' || mode === 'sync') && history.at(-2) === targetPath) {
+      history.pop();
+      return 'backwards';
+    }
+    if (history.at(-1) === targetPath) return 'neutral';
     if (this.#stackMode) {
-      const previousIndex = this.#history.indexOf(targetPath);
-      if (previousIndex !== -1 && previousIndex < this.#history.length - 1) {
+      const index = history.indexOf(targetPath);
+      if (index !== -1) {
+        this.#history = history.slice(0, index + 1);
         return 'backwards';
       }
     }
-
+    history.push(targetPath);
     return 'forwards';
-  }
-
-  /**
-   * Updates the internal history stack based on the determined direction.
-   *
-   * @param {string} targetPath
-   * @param {boolean | undefined} replace
-   * @param {'forwards' | 'backwards' | 'neutral'} direction
-   */
-  #updateInternalHistory(targetPath, replace, direction) {
-    if (direction === 'neutral' && !replace) return;
-    if (replace) {
-      this.#history.pop();
-      this.#history.push(targetPath);
-      return;
-    }
-
-    if (direction === 'backwards' && this.#stackMode) {
-      const targetIndex = this.#history.indexOf(targetPath);
-      if (targetIndex !== -1) {
-        this.#history = this.#history.slice(0, targetIndex + 1);
-      }
-    } else this.#history.push(targetPath);
   }
 
   /** @param {string} message */
@@ -399,25 +474,47 @@ export class Router extends EventTarget {
   }
 
   /**
+   * Follows a redirect from a navigation in `mode`. The redirect replaces the
+   * history entry only when that navigation would have: a replace, or a sync
+   * adopting a URL the browser already shows. A pushed navigation redirects
+   * with a push, so the page it left stays in history.
+   *
+   * @param {string} target
+   * @param {NavigationMode} mode
+   */
+  #redirect(target, mode) {
+    this.#redirecting = true;
+    return this.navigate(target, {
+      replace: mode === 'replace' || mode === 'sync',
+    });
+  }
+
+  /**
    * Loads the route component corresponding to the specified path into the router outlet.
    *
    * @param {string} path
-   * @param {boolean | undefined} replace
+   * @param {NavigationMode} mode
    * @param {string[]} transitionTypes
-   * @returns {Promise<boolean>} A promise that resolves to `true` if the route was loaded successfully, `false` otherwise.
+   * @param {number} navigationId The number this navigation was given when
+   * it started.
+   * @returns {Promise<{ oldHistoryLength: number } | null>} The history length before the route was loaded, or `null` if it was not loaded.
    */
-  async #update(path, replace, transitionTypes) {
-    if (path === '#') return false;
+  async #update(path, mode, transitionTypes, navigationId) {
+    if (path === '#') return null;
+    // A newer navigation started while this one waited: it stops here,
+    // before changing anything.
+    const isStale = () => navigationId !== this.#navigationId;
 
     // Change Event
     const thisPath = this.#getCurrentPath();
     const nextPath = path;
     const event = new RouteChangeEvent(thisPath, nextPath);
     this.dispatchEvent(event);
-    if (event.defaultPrevented) return false;
+    if (event.defaultPrevented) return null;
 
     // Matching
     const result = await this.#routeTree.match(path);
+    if (isStale()) return null;
     let nextNode = result.subTree;
     let title = '';
     let deepTransition = null;
@@ -433,42 +530,36 @@ export class Router extends EventTarget {
       ? constructURL(target.redirect, result)
       : null;
     if (activeRedirect && activeRedirect !== path) {
-      if (this.#redirectStackCount > this.#maxRedirects) {
+      if (this.#redirectStackCount >= this.#maxRedirects) {
         const message = `Error loading path ${path}: Router redirected too many times`;
         this.#logError(message);
-        this.#redirectStackCount = 0;
-        return false;
+        return null;
       }
       this.#redirectStackCount++;
-      await this.navigate(activeRedirect, { replace: true });
-      return false;
+      await this.#redirect(activeRedirect, mode);
+      return null;
     }
-    this.#redirectStackCount = 0;
 
     // Run Middlewares
     if (target === null) {
       const message = `No route matches path: ${path}`;
       this.#logError(message);
-      return false;
+      return null;
     }
-    const currentPath = this.#currentPath.get();
-    const finalPath = await this.#runMiddlewares(
-      path,
-      result,
-      target,
-      currentPath
-    );
+    const finalPath = await this.#runMiddlewares(path, result, target);
+    if (isStale()) return null;
     if (finalPath !== path) {
-      if (finalPath !== undefined) await this.navigate(finalPath, { replace });
-      return false;
+      if (finalPath !== undefined) await this.#redirect(finalPath, mode);
+      return null;
     }
     if (result.subTree === null) {
       const message = `No route matches path: ${path}`;
       this.#logError(message);
-      return false;
+      return null;
     }
 
     const { chain, metadata } = await this.#flattenRouteChain(result);
+    if (isStale()) return null;
     Cell.batch(() => {
       const fullPath = constructURL(target.path, result);
       this.#currentPath.set({
@@ -485,15 +576,38 @@ export class Router extends EventTarget {
       this.#internalState.routeChain.set(chain);
     });
 
-    // Direction
-    const direction = this.#calculateDirection(result.path, replace);
+    // History and direction
+    const oldHistoryLength = this.#history.length;
+    const direction = this.#commitHistory(result.path, mode);
     transitionTypes.push(direction);
     if (deepTransition) transitionTypes.push(deepTransition);
-
-    this.#updateInternalHistory(result.path, replace, direction);
     this.#title = title;
 
-    return true;
+    return { oldHistoryLength };
+  }
+
+  /**
+   * Counts a navigation as in progress until it settles.
+   * @param {Promise<void>} navigation
+   */
+  async #track(navigation) {
+    this.#pendingNavigations++;
+    try {
+      await navigation;
+    } finally {
+      this.#pendingNavigations--;
+    }
+  }
+
+  /**
+   * Starts a navigation's redirect count over, unless the navigation was
+   * started by a redirect, which continues the count of the one it
+   * interrupted.
+   */
+  #startRedirectCount() {
+    const continuesRedirect = this.#redirecting;
+    this.#redirecting = false;
+    if (!continuesRedirect) this.#redirectStackCount = 0;
   }
 
   /**
@@ -517,18 +631,17 @@ export class Router extends EventTarget {
    * 3. Runs configured middleware
    * 4. Updates the browser history
    *
+   * When navigations overlap, the one started last wins.
+   *
    * @param {string} path - The path to navigate to
    * @param {NavigationOptions} [options]
    * @return {Promise<void>} A promise that resolves when the navigation is complete.
    */
   async navigate(path, options) {
+    this.#startRedirectCount();
     if (!this.#assertNotLocked(path)) return;
-    this.#isNavigating = true;
-    try {
-      await this.#load({ rawPath: path, navigate: true, ...options });
-    } finally {
-      this.#isNavigating = false;
-    }
+    const mode = options?.replace ? 'replace' : 'push';
+    await this.#track(this.#load({ rawPath: path, mode }));
   }
 
   /**
@@ -561,78 +674,38 @@ export class Router extends EventTarget {
    * @return {Promise<void>} A promise that resolves when the navigation is complete.
    */
   async replace(path) {
+    this.#startRedirectCount();
     if (!this.#assertNotLocked(path)) return;
-    this.#isNavigating = true;
-    try {
-      await this.#load({ rawPath: path, navigate: true, replace: true });
-    } finally {
-      this.#isNavigating = false;
-    }
+    await this.#track(this.#load({ rawPath: path, mode: 'replace' }));
   }
 
   /**
    * Adopts an external URL into the router without echoing back to history.
    * Unlike `navigate()` and `replace()`, no `routeloadcompleted` event is
-   * dispatched. If a navigation is already in progress, the call returns
-   * without loading `path`, so the router keeps its current route.
+   * dispatched. A sync is a navigation like any other: it takes over from a
+   * navigation still in progress. Syncing to the previous path in the
+   * router's history counts as going back.
    *
    * @param {string} path - The current host path to adopt.
    * @return {Promise<void>} A promise that resolves when the sync completes.
    */
   async sync(path) {
-    if (this.#isNavigating) return;
-    this.#isNavigating = true;
-    try {
-      await this.#load({ rawPath: path, navigate: false });
-    } finally {
-      this.#isNavigating = false;
-    }
+    this.#startRedirectCount();
+    await this.#track(this.#load({ rawPath: path, mode: 'sync' }));
   }
 
+  /**
+   * Navigates to the previous path in the router's history. Like any
+   * navigation, it dispatches `beforenavigate`, which can cancel it.
+   *
+   * @return {Promise<void>} A promise that resolves when the navigation is complete.
+   */
   async back() {
-    const lastPath = this.#history[this.#history.length - 2];
+    const lastPath = this.#history.at(-2);
     if (!lastPath) return;
+    this.#startRedirectCount();
     if (!this.#assertNotLocked(lastPath)) return;
-    this.#isNavigating = true;
-    try {
-      const oldHistoryLength = this.#history.length;
-      const currentPath = this.#history.pop();
-      const restoreCurrentPath = () => {
-        if (
-          currentPath &&
-          this.#currentPath.get().fullPath === currentPath &&
-          this.#history.at(-1) !== currentPath
-        ) {
-          this.#history.push(currentPath);
-        }
-      };
-      /** @type {string[]} */
-      const transitionTypes = [];
-
-      const callback = async () => {
-        const wasLoaded = await this.#update(lastPath, false, transitionTypes);
-        if (!wasLoaded) {
-          restoreCurrentPath();
-          return;
-        }
-        const event = new RouteLoadCompletedEvent({
-          fullPath: this.#currentPath.get().fullPath,
-          oldHistoryLength,
-          newHistoryLength: this.#history.length,
-          replace: false,
-          title: this.#title,
-        });
-        this.dispatchEvent(event);
-      };
-      try {
-        await this.#startTransition(callback, transitionTypes);
-      } catch (error) {
-        restoreCurrentPath();
-        throw error;
-      }
-    } finally {
-      this.#isNavigating = false;
-    }
+    await this.#track(this.#load({ rawPath: lastPath, mode: 'back' }));
   }
 
   /**
@@ -811,12 +884,18 @@ export function RouterProvider(props) {
 export function Outlet() {
   const routerData = useScopeContext(RouterScope);
   const { depth, internalState } = routerData;
+  // The level is rendered again when its path or its component changes: two
+  // sibling layouts can share a path. A level with the same path and
+  // component is equal to the last one, so the cell does not notify and the
+  // rendered level stays.
   const currentLevel = Cell.derived(() => {
-    return internalState.routeChain.get()[depth];
+    const level = internalState.routeChain.get()[depth];
+    if (!level?.path) return null;
+    return { path: level.path, component: level.component };
   });
-  const path = Cell.derived(() => currentLevel.get()?.path);
-  const OutletContent = () => {
-    const RenderFn = currentLevel.get().component;
+  /** @param {RouteLevel} level */
+  const OutletContent = (level) => {
+    const RenderFn = level.component;
     return RouterScope.Provider({
       value: { ...routerData, depth: routerData.depth + 1 },
       children: h(RenderFn, { metadata: internalState.metadata }),
@@ -824,7 +903,7 @@ export function Outlet() {
   };
   Object.defineProperty(OutletContent, 'name', { value: 'Outlet.Content' });
 
-  return If(path, OutletContent);
+  return If(currentLevel, OutletContent);
 }
 
 /**
@@ -854,54 +933,106 @@ export function Link(props = {}) {
   if ('active' in props) {
     console.error('active attribute is reserved for router.');
   }
-  const { href: hrefProp, replace } = props;
+  const { href: hrefProp, replace, onClick: userOnClick } = props;
   const href = Cell.derived(() => {
     return Cell.isCell(hrefProp) ? hrefProp.get() : hrefProp;
   });
   const active = Cell.derived(() => {
     const hrefValue = href.get();
     const { fullPath } = currentRoute.get();
-    return Boolean(fullPath && hrefValue && fullPath.startsWith(hrefValue));
+    if (!fullPath || !hrefValue || URL.canParse(hrefValue)) return false;
+    const linkPath = pathnameOf(resolveHref(hrefValue, fullPath));
+    const currentPath = pathnameOf(fullPath);
+    // A link is active on its own page and on the pages under it, so
+    // `/docs` is active on `/docs/api` but not on `/docs-old`. `/` would be
+    // under every page, so it is active only on itself.
+    if (linkPath === '/' || currentPath === linkPath) {
+      return currentPath === linkPath;
+    }
+    const base = linkPath.endsWith('/') ? linkPath : `${linkPath}/`;
+    return currentPath.startsWith(base);
   });
 
-  /** @param {Event} event */
-  props.onClick = async (event) => {
-    const anchor = /** @type {HTMLElement} */ (event.currentTarget);
-    if (router.isNavigating) {
-      event.preventDefault();
-      return;
-    }
+  /** @param {MouseEvent} event */
+  const onClick = async (event) => {
+    if (typeof userOnClick === 'function') userOnClick(event);
+    if (event.defaultPrevented) return;
+    // Clicks that open the link elsewhere (a new tab or window, a download)
+    // are left to the browser.
+    if (event.button || event.metaKey || event.ctrlKey) return;
+    if (event.shiftKey || event.altKey) return;
+    const attributes = /** @type {Record<string, unknown>} */ (props);
+    const target = Cell.isCell(attributes.target)
+      ? attributes.target.get()
+      : attributes.target;
+    if (target && target !== '_self') return;
+    const download = Cell.isCell(attributes.download)
+      ? attributes.download.get()
+      : attributes.download;
+    if (download != null && download !== false) return;
+
     // Only navigate if the href is not a valid URL.
     // For valid URLs, the browser will handle the navigation.
     const hrefValue = href.get();
-    if (hrefValue && !URL.canParse(hrefValue)) {
-      if (
-        hrefValue.includes('#') &&
-        hrefValue.split('#')[0] === currentRoute.get().fullPath.split('#')[0]
-      ) {
-        return;
-      }
-      event.preventDefault();
-      const beforeEvent = new RouterNavigationEvent(
-        'beforenavigate',
-        { href: hrefValue, replace },
-        true
-      );
-      anchor.dispatchEvent(beforeEvent);
-      if (beforeEvent.defaultPrevented) return;
-
-      await router.navigate(hrefValue, { replace });
-
-      const afterEvent = new RouterNavigationEvent('afternavigate', {
-        href: hrefValue,
-        replace,
-      });
-      anchor.dispatchEvent(afterEvent);
+    if (!hrefValue || URL.canParse(hrefValue)) return;
+    const anchor = /** @type {HTMLElement} */ (event.currentTarget);
+    const { fullPath } = currentRoute.get();
+    const destination = resolveHref(hrefValue, fullPath);
+    // A link to a fragment of this same page only scrolls, which the browser
+    // does.
+    const hashIndex = destination.indexOf('#');
+    if (
+      hashIndex !== -1 &&
+      destination.slice(0, hashIndex) === (fullPath || '/').split('#')[0]
+    ) {
+      return;
     }
-  };
-  props.active = active;
+    event.preventDefault();
+    const beforeEvent = new RouterNavigationEvent(
+      'beforenavigate',
+      { href: hrefValue, replace },
+      true
+    );
+    anchor.dispatchEvent(beforeEvent);
+    if (beforeEvent.defaultPrevented) return;
 
-  return h(router.linkTag, props, ...IgnoredHProps);
+    await router.navigate(destination, { replace });
+
+    const afterEvent = new RouterNavigationEvent('afternavigate', {
+      href: hrefValue,
+      replace,
+    });
+    anchor.dispatchEvent(afterEvent);
+  };
+
+  return h(router.linkTag, { ...props, onClick, active }, ...IgnoredHProps);
+}
+
+/**
+ * Resolves a link's href against the current page, the way the browser
+ * resolves it for the anchor: `#part` and `?query` stay on the current path,
+ * and a relative path is resolved against the current directory. Paths that
+ * start with `/` are returned as they are.
+ *
+ * @param {string} href
+ * @param {string} fullPath
+ */
+function resolveHref(href, fullPath) {
+  if (href.startsWith('/')) return href;
+  const origin = 'http://retend.local';
+  const url = new URL(href, origin + (fullPath || '/'));
+  let pathname = url.pathname;
+  try {
+    pathname = decodeURI(pathname);
+  } catch {
+    // A malformed escape stays encoded.
+  }
+  return pathname + url.search + url.hash;
+}
+
+/** @param {string} path */
+function pathnameOf(path) {
+  return path.split(/[?#]/)[0] || '/';
 }
 
 /**

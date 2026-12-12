@@ -215,6 +215,34 @@ describe('scope identity across hot updates', () => {
     ).toThrow(MissingScopeError);
   });
 
+  it('keeps scopes from repeated calls distinct when no update is applied', async () => {
+    const renderer = currentRenderer();
+    const defineForm = () => createScope<string>('DynamicForm');
+    const firstForm = defineForm();
+    await nextEvaluation();
+    const secondForm = defineForm();
+    const Consumer = consumerOf(secondForm);
+    const Page = providerOf(firstForm, 'first', () => <Consumer />);
+
+    expect(() =>
+      mount(() => withHMRBoundaries(Page, [], undefined, renderer))
+    ).toThrow(MissingScopeError);
+  });
+
+  it('uses the nearest provider when versions of a scope are nested', async () => {
+    const renderer = currentRenderer();
+    const ThemeV1 = createScope<string>('NestedTheme');
+    const ThemeV2 = createScope<string>('NestedTheme');
+    await hotReloadModule({ Theme: ThemeV2 }, { Theme: ThemeV1 });
+
+    const Consumer = consumerOf(ThemeV1);
+    const Inner = providerOf(ThemeV2, 'inner', () => <Consumer />);
+    const Outer = providerOf(ThemeV1, 'outer', () => <Inner />);
+
+    mount(() => withHMRBoundaries(Outer, [], undefined, renderer));
+    expect(bodyText(renderer)).toBe('inner');
+  });
+
   it('still throws when no provider is mounted', () => {
     const renderer = currentRenderer();
     const userScope = createScope<string>('OrphanUser');

@@ -56,11 +56,12 @@ export function updatePageMeta(newMeta, document) {
     if (!charsetMeta) {
       charsetMeta = document.createElement('meta');
 
-      if ('__isVNode' in charsetMeta && '__isVNode' in head) {
-        head.childNodes.splice(0, 0, charsetMeta);
-      } else if (!('__isVNode' in charsetMeta) && !('__isVNode' in head)) {
-        head.insertBefore(charsetMeta, head.firstChild);
-      }
+      // First in the head, as browsers look for the charset early. The same
+      // calls work on DOM and virtual nodes.
+      const meta = /** @type {any} */ (charsetMeta);
+      const first = /** @type {any} */ (head.childNodes[0]);
+      if (first) first.before(meta);
+      else /** @type {any} */ (head).append(meta);
     }
     charsetMeta.setAttribute('charset', newMeta.charset);
   }

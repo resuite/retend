@@ -200,7 +200,70 @@ const runTests = () => {
   });
 };
 
+/** The element's class names, read in a way the browser and the VDom share. */
+const classesOf = (element: Element) =>
+  (element.getAttribute('class') ?? '').split(/\s+/).filter(Boolean);
+
+const runClassListTests = () => {
+  it('should handle a reactive class that becomes false or a list of names', () => {
+    const isActive = Cell.source(true);
+    const activeClass = Cell.derived(() => isActive.get() && 'active');
+    const listClass = Cell.source<string[]>(['a']);
+    const element = render(
+      <div class={['btn', activeClass, listClass]} />
+    ) as HTMLElement;
+
+    isActive.set(false);
+    listClass.set(['b', 'c']);
+
+    expect(classesOf(element)).toContain('btn');
+    expect(classesOf(element)).not.toContain('active');
+    expect(classesOf(element)).not.toContain('a');
+    expect(classesOf(element)).toContain('b');
+    expect(classesOf(element)).toContain('c');
+  });
+
+  it('should keep updating a reactive class after a value with extra spaces', () => {
+    const className = Cell.source('foo');
+    const element = render(<div class={[className]} />) as HTMLElement;
+
+    className.set(' bar  baz ');
+    expect(classesOf(element)).toContain('bar');
+    expect(classesOf(element)).toContain('baz');
+
+    className.set('qux');
+    expect(classesOf(element)).not.toContain('bar');
+    expect(classesOf(element)).not.toContain('baz');
+    expect(classesOf(element)).toContain('qux');
+  });
+
+  it('should toggle a class object key that has extra spaces', () => {
+    const on = Cell.source(true);
+    const element = render(
+      <div class={{ 'first second': on }} />
+    ) as HTMLElement;
+
+    on.set(false);
+    expect(classesOf(element)).not.toContain('first');
+    on.set(true);
+    expect(classesOf(element)).toContain('first');
+    expect(classesOf(element)).toContain('second');
+  });
+};
+
 describe('Class Attribute', () => {
+  describe('Class lists', () => {
+    describe('Browser', () => {
+      browserSetup();
+      runClassListTests();
+    });
+
+    describe('VDom', () => {
+      vDomSetup();
+      runClassListTests();
+    });
+  });
+
   describe('Browser', () => {
     browserSetup();
     runTests();

@@ -76,9 +76,12 @@ export function useRouteQuery() {
       currentRoute.get().query.toString()
     );
     updateSearchParams(newSearchParams);
-    const nextRoute = `${
-      currentRoute.get().path
-    }?${newSearchParams.toString()}`;
+    const { path, hash } = currentRoute.get();
+    const search = newSearchParams.toString();
+    // The page's hash stays; an empty query leaves no `?` behind.
+    const nextRoute = `${path}${search ? `?${search}` : ''}${
+      hash ? `#${hash}` : ''
+    }`;
     await router.navigate(nextRoute);
   };
 
@@ -126,9 +129,12 @@ export function useRouteQuery() {
    * Clears all query parameters, triggering a route update.
    */
   const clear = async () => {
-    await updateQuery((searchParams) =>
-      searchParams.forEach((_, key) => searchParams.delete(key))
-    );
+    await updateQuery((searchParams) => {
+      // Deleting while iterating would skip entries, so the keys are
+      // collected first.
+      const keys = Array.from(searchParams.keys());
+      for (const key of keys) searchParams.delete(key);
+    });
   };
 
   /**

@@ -69,7 +69,7 @@ export function If(value, fnOrObject, elseFn) {
         return;
       }
 
-      if (typeof fnOrObject === 'object') {
+      if (typeof fnOrObject === 'object' && fnOrObject !== null) {
         if (value && 'true' in fnOrObject) {
           return renderer.handleComponent(fnOrObject.true, [value]);
         }
@@ -77,6 +77,8 @@ export function If(value, fnOrObject, elseFn) {
         if (!value && 'false' in fnOrObject) {
           return renderer.handleComponent(fnOrObject.false, []);
         }
+        // A condition object may define only one branch.
+        return;
       }
 
       console.error(
@@ -106,7 +108,7 @@ export function If(value, fnOrObject, elseFn) {
         if (typeof fnOrObject === 'function') {
           caller = _value ? fnOrObject : elseFn;
           if (!caller) return [];
-        } else if (typeof fnOrObject === 'object') {
+        } else if (typeof fnOrObject === 'object' && fnOrObject !== null) {
           if (_value && 'true' in fnOrObject) caller = fnOrObject.true;
           else if (!_value && 'false' in fnOrObject) caller = fnOrObject.false;
           else return [];
@@ -136,11 +138,20 @@ export function If(value, fnOrObject, elseFn) {
       stateSnapshot.node.activate();
     };
 
+    // Only the latest value may render: a promise that settles after a newer
+    // value arrived would replace the live branch with a stale one.
+    let version = 0;
+    /** @param {any} nextValue */
+    const onValue = (nextValue) => {
+      const current = ++version;
+      if (!(nextValue instanceof Promise)) return processValueChange(nextValue);
+      nextValue.then((resolved) => {
+        if (current === version) processValueChange(resolved);
+      });
+    };
+
     // It is important that the listener is registered first.
-    value.listen((nextValue) => {
-      if (nextValue instanceof Promise) nextValue.then(processValueChange);
-      else processValueChange(nextValue);
-    });
+    value.listen(onValue);
 
     const initialValue = value.get();
     const group = renderer.createGroup();
@@ -148,7 +159,10 @@ export function If(value, fnOrObject, elseFn) {
     stateSnapshot.data = { handle };
 
     if (initialValue instanceof Promise) {
-      initialValue.then(processValueChange);
+      onValue(initialValue);
+      // Nothing is rendered until the promise settles. Correlating the empty
+      // group keeps an enclosing fragment ref from exposing the group itself.
+      fragmentCtx?.correlate(group, [], handle);
       return group;
     }
 
