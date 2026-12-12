@@ -96,3 +96,37 @@ test('the Vite plugin adds hot reloading to a component module whose id has a qu
     null
   );
 });
+
+test('the Vite plugin sets the JSX runtime through esbuild before Vite 8', () => {
+  const [, plugin] = retend();
+  const config = plugin.config.call(
+    { meta: { rollupVersion: '4.0.0' } },
+    {},
+    { command: 'serve' }
+  );
+
+  assert.deepEqual(config.esbuild, {
+    jsx: 'automatic',
+    jsxImportSource: 'retend',
+  });
+  assert.equal(config.oxc, undefined);
+  assert.equal(config.optimizeDeps, undefined);
+});
+
+test('the Vite plugin sets the JSX runtime for Oxc and the dependency scanner on Vite 8', () => {
+  const [, plugin] = retend();
+  const config = plugin.config.call(
+    { meta: { rolldownVersion: '1.0.0' } },
+    {},
+    { command: 'serve' }
+  );
+  const jsx = { runtime: 'automatic', importSource: 'retend' };
+
+  // The dependency scanner does not read `esbuild`; without its own JSX
+  // options it scans components as React and skips pre-bundling.
+  assert.equal(config.esbuild, undefined);
+  assert.deepEqual(config.oxc, { jsx });
+  assert.deepEqual(config.optimizeDeps, {
+    rolldownOptions: { transform: { jsx } },
+  });
+});

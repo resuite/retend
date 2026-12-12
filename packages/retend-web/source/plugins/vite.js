@@ -76,6 +76,7 @@ if (import.meta.hot) {
        * The default only applies when the app has not named its own CSS modules: config returned
        * from a plugin wins over the app config, so an unconditional value would take that choice
        * away. Builds keep Vite's content-hashed defaults.
+       * @this {{ meta?: { rolldownVersion?: string } } | void}
        * @param {{ css?: { modules?: { generateScopedName?: unknown } } }} config
        * @param {{ command: string }} env
        */
@@ -90,13 +91,41 @@ if (import.meta.hot) {
               }
             : undefined;
         return {
-          esbuild: {
-            jsx: /** @type {'automatic' | 'preserve'} */ ('automatic'),
-            jsxImportSource: 'retend',
-          },
+          ...jsxConfig(this?.meta?.rolldownVersion),
           css: devScopedName,
         };
       },
     },
   ];
 };
+
+/**
+ * Compiles JSX with Retend's runtime.
+ *
+ * Vite 8 compiles with Oxc and pre-bundles dependencies with Rolldown. It
+ * still maps the old `esbuild` option onto its transforms (with a deprecation
+ * warning), but its dependency scanner does not read it: the scanner would
+ * treat `.jsx` and `.tsx` files as React, fail to resolve
+ * `react/jsx-dev-runtime`, and skip pre-bundling. Earlier versions of Vite
+ * use esbuild for both.
+ *
+ * @param {string | undefined} rolldownVersion Set by Vite 8 and later.
+ */
+function jsxConfig(rolldownVersion) {
+  if (rolldownVersion) {
+    const jsx = {
+      runtime: /** @type {'automatic'} */ ('automatic'),
+      importSource: 'retend',
+    };
+    return {
+      oxc: { jsx },
+      optimizeDeps: { rolldownOptions: { transform: { jsx } } },
+    };
+  }
+  return {
+    esbuild: {
+      jsx: /** @type {'automatic' | 'preserve'} */ ('automatic'),
+      jsxImportSource: 'retend',
+    },
+  };
+}
