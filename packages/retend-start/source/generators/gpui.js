@@ -38,7 +38,7 @@ function toDisplayName(projectName) {
  * @param {string} projectName
  * @returns {string}
  */
-export function getAppIdentifier(projectName) {
+function getAppIdentifier(projectName) {
   const part = /^[a-zA-Z]/.test(projectName)
     ? projectName
     : `app-${projectName}`;

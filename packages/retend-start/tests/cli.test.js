@@ -16,7 +16,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { createProjectStructure } from '../source/generation.js';
-import * as lifecycle from '../source/lifecycle.js';
+import { formatProject } from '../source/lifecycle.js';
 import { collectAnswers } from '../source/prompts.js';
 
 const packageRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -65,12 +65,13 @@ test('web projects do not depend on retend-gpui', async () => {
   });
 });
 
-test('formats the new project by running oxfmt through Node', () => {
-  assert.equal(typeof lifecycle.getFormatCommand, 'function');
-  const { file, args } = lifecycle.getFormatCommand('/some/project');
-  assert.equal(file, process.execPath);
-  assert.match(args[0], /oxfmt[\\/]bin[\\/]oxfmt$/);
-  assert.deepEqual(args.slice(1), ['--write', '/some/project']);
+test('formats the files of a new project', async () => {
+  await inTempDir(async (dir) => {
+    const file = path.join(dir, 'index.js');
+    await writeFile(file, 'const   a={b:1}');
+    formatProject(dir);
+    assert.equal(await readFile(file, 'utf8'), 'const a = { b: 1 };\n');
+  });
 });
 
 test('copies the AI docs when the CLI is installed in a path with spaces', async () => {
