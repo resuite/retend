@@ -745,12 +745,14 @@ impl NativeTree {
     }
 
     pub fn set_hovered(&mut self, window_id: WindowId, id: NodeId, hovered: bool) -> bool {
-        let active = self
+        // Pointer events can still arrive for a window that has just closed.
+        let Some(active) = self
             .windows
             .get(&window_id)
-            .expect("pointer events must reference a live native window")
-            .active_nodes
-            .contains(&id);
+            .map(|window| window.active_nodes.contains(&id))
+        else {
+            return false;
+        };
         let Some(node) = self
             .nodes
             .get_mut(&id)
@@ -811,10 +813,9 @@ impl NativeTree {
         })
         .filter(|id| self.nodes[id].tracks_active())
         .collect();
-        let window = self
-            .windows
-            .get_mut(&window_id)
-            .expect("pointer events must reference a live native window");
+        let Some(window) = self.windows.get_mut(&window_id) else {
+            return false;
+        };
         let mut changed = false;
         for id in ancestors {
             if !window.active_nodes.insert(id) {
@@ -834,10 +835,9 @@ impl NativeTree {
     }
 
     pub fn release_pointer(&mut self, window_id: WindowId) -> bool {
-        let window = self
-            .windows
-            .get_mut(&window_id)
-            .expect("pointer events must reference a live native window");
+        let Some(window) = self.windows.get_mut(&window_id) else {
+            return false;
+        };
         if window.active_nodes.is_empty() {
             return false;
         }
@@ -4196,5 +4196,15 @@ mod tests {
         .unwrap();
         assert_eq!(tab(&tree, 2), None);
         assert_eq!(tab(&tree, 3), Some(-1));
+    }
+
+    #[test]
+    fn pointer_events_for_a_closed_window_are_ignored() {
+        let (mut tree, window, root) = setup();
+        tree.close_window(window);
+
+        assert!(!tree.set_hovered(window, root, true));
+        assert!(!tree.press_node(window, root));
+        assert!(!tree.release_pointer(window));
     }
 }
