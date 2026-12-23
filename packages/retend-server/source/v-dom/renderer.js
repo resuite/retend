@@ -135,17 +135,7 @@ export class VDOMRenderer {
    * @param {VDom.VNode | VDom.VNode[]} childNode
    */
   append(parentNode, childNode) {
-    // A ShadowRoot takes its place as a marker.
-    const children = [childNode]
-      .flat()
-      .filter(Boolean)
-      .map((child) => Ops.shadowSlotFor(child, this));
-    const inserted = children.flatMap((child) =>
-      this.isGroup(child) ? [...child.childNodes] : child
-    );
-    parentNode.append(...children);
-    Ops.syncShadowSlots(inserted, this);
-    return parentNode;
+    return Ops.append(parentNode, childNode, this);
   }
 
   /**

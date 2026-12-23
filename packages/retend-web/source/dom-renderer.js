@@ -19,7 +19,7 @@ import {
 
 import * as Ops from './dom-ops.js';
 import { withHMRBoundaries } from './plugins/hmr.js';
-import { restoreSelectValue } from './utils.js';
+import { keepSelectValue } from './utils.js';
 
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
@@ -174,7 +174,7 @@ export class DOMRenderer {
         this.isGroup(node) ? this.#getFragmentChildren(node) : node
       )
       .map((node) =>
-        Ops.isShadowRootFragment(node) && hydrating && !state?.client
+        node instanceof Ops.ShadowRootFragment && hydrating && !state?.client
           ? this.#bindShadowSlotInRange(node, segment)
           : Ops.shadowSlotFor(node, this)
       );
@@ -199,8 +199,9 @@ export class DOMRenderer {
       throw new HydrationMismatchError('Unexpected dynamic range content.');
     }
 
-    const result = Ops.write(segment, nodes, this);
-    restoreSelectValue(segment[0].parentNode);
+    keepSelectValue(segment[0].parentNode, () =>
+      Ops.write(segment, nodes, this)
+    );
     if (state?.fragment) {
       hydrationData(state.fragment).children = [
         segment[0],
@@ -211,7 +212,6 @@ export class DOMRenderer {
     if (hydrating && state?.client) {
       for (const node of nodes) this.#markClientNode(node);
     }
-    return result;
   }
 
   /**
@@ -224,13 +224,11 @@ export class DOMRenderer {
     );
     if (this.#hydration?.frame) {
       for (const value of options.newCache.values()) {
-        if (value.nodes.some(Ops.isShadowRootFragment)) {
-          value.nodes = value.nodes.map((node) =>
-            Ops.isShadowRootFragment(node) && !state?.client
-              ? this.#bindShadowSlotInRange(node, segment)
-              : Ops.shadowSlotFor(node, this)
-          );
-        }
+        value.nodes = value.nodes.map((node) =>
+          node instanceof Ops.ShadowRootFragment && !state?.client
+            ? this.#bindShadowSlotInRange(node, segment)
+            : Ops.shadowSlotFor(node, this)
+        );
         for (const node of value.nodes) {
           if (!this.#isClaimed(node) && !node.isConnected && !state?.client) {
             throw new HydrationMismatchError('Unexpected list content.');
@@ -244,13 +242,13 @@ export class DOMRenderer {
       }
     }
 
-    const result = Ops.reconcile(segment, options, this);
-    restoreSelectValue(segment[0].parentNode);
+    keepSelectValue(segment[0].parentNode, () =>
+      Ops.reconcile(segment, options, this)
+    );
     if (state?.fragment) {
       hydrationData(state.fragment).children =
         this.#getHandleRangeNodes(segment);
     }
-    return result;
   }
 
   /**
@@ -333,18 +331,9 @@ export class DOMRenderer {
     if (this.#hydration?.frame)
       return this.#appendDuringHydration(parentNode, childNode);
 
-    // A ShadowRoot takes its place as a marker.
-    const children = [childNode]
-      .flat()
-      .filter(Boolean)
-      .map((child) => Ops.shadowSlotFor(child, this));
-    const inserted = children.flatMap((child) =>
-      this.isGroup(child) ? Array.from(child.childNodes) : child
+    return keepSelectValue(parentNode, () =>
+      Ops.append(parentNode, childNode, this)
     );
-    parentNode.append(...children);
-    Ops.syncShadowSlots(inserted, this);
-    restoreSelectValue(parentNode);
-    return parentNode;
   }
 
   /**
@@ -600,7 +589,7 @@ export class DOMRenderer {
         this.isGroup(child) ? this.#getFragmentChildren(child) : child
       )
       .map((child) => {
-        if (!Ops.isShadowRootFragment(child)) return child;
+        if (!(child instanceof Ops.ShadowRootFragment)) return child;
         if (child.marker) return child.marker;
         // Siblings can be claimed before a ShadowRoot is appended, so it
         // takes its marker by position: among the element's children, or
@@ -676,7 +665,7 @@ export class DOMRenderer {
       else if (
         depth === 0 &&
         text === Ops.SHADOW_MARKER &&
-        !Ops.isRegisteredShadowSlot(node)
+        !this.#isClaimed(node)
       ) {
         return this.#hydrateShadowSlot(fragment, /** @type {Comment} */ (node));
       }
@@ -711,7 +700,7 @@ export class DOMRenderer {
     let index = 0;
     for (const node of host.childNodes) {
       if (node === marker) break;
-      if (Ops.isShadowMarker(node)) index++;
+      if (node.textContent === Ops.SHADOW_MARKER) index++;
     }
     /** @type {ChildNode | null} */
     let start = null;

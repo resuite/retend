@@ -1,6 +1,13 @@
 /** @import { ReconcilerOptions, Renderer } from "retend" */
 /** @import { DOMRenderer } from './dom-renderer.js'; */
-import { Cell, SourceCell, getState, linkNodes, withState } from 'retend';
+import {
+  Cell,
+  SourceCell,
+  getState,
+  latestOnly,
+  linkNodes,
+  withState,
+} from 'retend';
 
 import {
   addCellListener,
@@ -10,8 +17,8 @@ import {
 } from './utils.js';
 
 const ELEMENT_NODE = 1;
-const COMMENT_NODE = 8;
-const DOCUMENT_FRAGMENT_NODE = 11;
+export { writeStaticStyle };
+
 export const SHADOW_MARKER = 'retend:shadow-root';
 export const SHADOW_START = 'retend:shadow-start';
 export const SHADOW_END = 'retend:shadow-end';
@@ -73,7 +80,7 @@ export function reconcile(segment, options, renderer) {
   // written by the first render still hold the ShadowRoot itself.
   for (const cache of [cacheFromLastRun, newCache]) {
     for (const value of cache.values()) {
-      if (value.nodes.some(isShadowRootFragment)) {
+      if (value.nodes.some((node) => node instanceof ShadowRootFragment)) {
         value.nodes = value.nodes.map((node) => shadowSlotFor(node, renderer));
       }
     }
@@ -227,13 +234,11 @@ export function setProperty(node, key, value, setEventListener) {
       element.__ref = value;
       return node;
     }
-    addCellListener(element, value, function (value) {
-      if (value instanceof Promise) {
-        value.then((resolvedValue) => {
-          setAttribute(this, key, resolvedValue, setEventListener);
-        });
-      } else setAttribute(this, key, value, setEventListener);
-    });
+    addCellListener(
+      element,
+      value,
+      latestOnly((value) => setAttribute(element, key, value, setEventListener))
+    );
   } else setAttribute(element, key, value, setEventListener);
 
   return node;
@@ -249,6 +254,28 @@ export function createGroupHandle(fragment, renderer) {
   const handle = createCommentPair(renderer);
   fragment.replaceChildren(handle[0], ...fragment.childNodes, handle[1]);
   return handle;
+}
+
+/**
+ * Appends children to an element or group. A ShadowRoot takes its place as a
+ * marker.
+ *
+ * @param {any} parentNode
+ * @param {any} childNode
+ * @param {Renderer<any>} renderer
+ */
+export function append(parentNode, childNode, renderer) {
+  const children = [childNode]
+    .flat()
+    .filter(Boolean)
+    .map((child) => shadowSlotFor(child, renderer));
+  // A group is emptied into the parent, so its children are what lands there.
+  const inserted = children.flatMap((child) =>
+    renderer.isGroup(child) ? Array.from(child.childNodes) : child
+  );
+  parentNode.append(...children);
+  syncShadowSlots(inserted, renderer);
+  return parentNode;
 }
 
 /**
@@ -278,13 +305,9 @@ export function write(segment, newContent, renderer) {
   }
   // A group among the content is emptied into the range, so its children
   // are what lands there.
-  const inserted = shadowSlotsCreated
-    ? content.flatMap((node) =>
-        node.nodeType === DOCUMENT_FRAGMENT_NODE
-          ? Array.from(node.childNodes)
-          : node
-      )
-    : content;
+  const inserted = content.flatMap((node) =>
+    renderer.isGroup(node) ? Array.from(node.childNodes) : node
+  );
   start.after(...content);
   syncShadowSlots(inserted, renderer);
 }
@@ -328,16 +351,6 @@ export class ShadowRootFragment {
   }
 }
 
-/** @param {any} node */
-export function isShadowRootFragment(node) {
-  return node instanceof ShadowRootFragment;
-}
-
-/** @param {any} node */
-export function isShadowMarker(node) {
-  return node?.nodeType === COMMENT_NODE && node.textContent === SHADOW_MARKER;
-}
-
 /**
  * A placed ShadowRoot. The marker stands for it among its parent's children.
  * Its children sit between `start` and `end`: in the shadow root of `host`
@@ -379,11 +392,6 @@ export function shadowSlotFor(node, renderer) {
 export function registerShadowSlot(slot) {
   shadowSlots.set(slot.marker, slot);
   shadowSlotsCreated = true;
-}
-
-/** @param {any} marker */
-export function isRegisteredShadowSlot(marker) {
-  return shadowSlots.has(marker);
 }
 
 /**
@@ -460,7 +468,6 @@ function orderShadowSlots(host) {
   }
   for (let i = 1; i < slots.length; i++) {
     const nodes = rangeNodes(slots[i].start, slots[i].end);
-    for (const node of nodes) node.remove();
     slots[i - 1].end.after(...nodes);
   }
 }

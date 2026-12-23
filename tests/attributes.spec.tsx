@@ -1,4 +1,11 @@
-import { Cell, If, Switch, createUnique, runPendingSetupEffects } from 'retend';
+import {
+  Cell,
+  For,
+  If,
+  Switch,
+  createUnique,
+  runPendingSetupEffects,
+} from 'retend';
 import { Teleport } from 'retend-web';
 import { describe, expect, it } from 'vitest';
 
@@ -54,7 +61,7 @@ const runTests = () => {
   it('should write camelCase HTML props as their lowercase attributes', () => {
     const element = render(
       <form noValidate encType="text/plain">
-        <input readOnly maxLength={3} />
+        <input readOnly />
         <table>
           <tbody>
             <tr>
@@ -135,6 +142,58 @@ describe('Attributes', () => {
       expect(select.value).toBe('b');
       choice.set('c');
       expect(select.value).toBe('c');
+    });
+
+    it("should keep the user's choice when the options of a select change", () => {
+      const options = Cell.source(['a', 'b']);
+      const choice = Cell.source('a');
+      const select = render(
+        <select value={choice}>
+          {For(options, (option) => (
+            <option value={option}>{option}</option>
+          ))}
+        </select>
+      ) as HTMLSelectElement;
+
+      select.value = 'b';
+      options.set(['a', 'b', 'c']);
+      expect(select.value).toBe('b');
+
+      choice.set('c');
+      expect(select.value).toBe('c');
+    });
+
+    it('should select a value whose option is added later', () => {
+      const options = Cell.source(['a']);
+      const select = render(
+        <select value="b">
+          {For(options, (option) => (
+            <option value={option}>{option}</option>
+          ))}
+        </select>
+      ) as HTMLSelectElement;
+
+      options.set(['a', 'b']);
+      expect(select.value).toBe('b');
+    });
+
+    it('should leave elements whose value is not a field without one', () => {
+      const element = render(
+        <div>
+          <progress value={undefined} />
+          <ol>
+            <li value={undefined}>Item</li>
+          </ol>
+          <input type="checkbox" value={undefined} />
+          <input type="submit" value={undefined} />
+        </div>
+      ) as HTMLElement;
+
+      expect(element.querySelector('progress')?.position).toBe(-1);
+      expect(element.querySelector('li')?.hasAttribute('value')).toBe(false);
+      const [checkbox, submit] = element.querySelectorAll('input');
+      expect(checkbox.value).toBe('on');
+      expect(submit.hasAttribute('value')).toBe(false);
     });
 
     it('should set the value of a textarea', () => {

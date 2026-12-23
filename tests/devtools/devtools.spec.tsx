@@ -135,14 +135,9 @@ describe('DevTools', () => {
     renderer.outputs.set(box, node);
 
     for (const target of [inside, overlay]) {
-      const rect = target.getBoundingClientRect();
-      const options = {
-        target,
-        devRenderer: renderer,
-        cursorX: rect.left + rect.width / 2,
-        cursorY: rect.top + rect.height / 2,
-      } as Parameters<typeof matchToComponentNode>[0];
-      expect(matchToComponentNode(options)).toBe(node);
+      expect(matchToComponentNode({ target, devRenderer: renderer })).toBe(
+        node
+      );
     }
   });
 

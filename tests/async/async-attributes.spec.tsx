@@ -1,7 +1,13 @@
 import { Await, Cell, getActiveRenderer } from 'retend';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { browserSetup, getTextContent, timeout, vDomSetup } from '../setup.tsx';
+import {
+  browserSetup,
+  getTextContent,
+  render,
+  timeout,
+  vDomSetup,
+} from '../setup.tsx';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -133,6 +139,35 @@ const runTests = () => {
     expect(target?.getAttribute('id')).toBe('async-id');
     expect(getTextContent(result)).toBe('Ready');
   });
+
+  const templates: [
+    string,
+    (cell: Cell<Promise<string> | string>) => unknown,
+    string,
+  ][] = [
+    ['an attribute', (cell) => <p title={cell as never} />, 'title'],
+    ['a class', (cell) => <p class={cell as never} />, 'class'],
+    ['a style', (cell) => <p style={{ '--name': cell } as never} />, 'style'],
+  ];
+
+  it.each(templates)(
+    'should ignore a promise for %s that settles after a newer value',
+    async (_name, template, attribute) => {
+      let resolveSlow!: (value: string) => void;
+      const slow = new Promise<string>((resolve) => {
+        resolveSlow = resolve;
+      });
+      const cell = Cell.source<Promise<string> | string>(slow);
+      const element = render(template(cell) as never);
+
+      cell.set('fresh');
+      expect(element.getAttribute(attribute)).toContain('fresh');
+
+      resolveSlow('stale');
+      await slow;
+      expect(element.getAttribute(attribute)).toContain('fresh');
+    }
+  );
 };
 
 describe('Async Attributes', () => {
