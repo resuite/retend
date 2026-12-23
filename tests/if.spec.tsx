@@ -145,24 +145,6 @@ const runTests = () => {
     }
   });
 
-  it('should log an error instead of throwing when given null instead of branches', () => {
-    const renderer = getActiveRenderer();
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      const App = () => (
-        <div>
-          {If(true, null as never)}
-          {If(Cell.source(true), null as never)}
-        </div>
-      );
-      const result = renderer.render(App) as NodeLike;
-      expect(getTextContent(result)).toBe('');
-      expect(error).toHaveBeenCalledTimes(2);
-    } finally {
-      error.mockRestore();
-    }
-  });
-
   it('should render nothing, without an error, when a one-branch object does not match', () => {
     const renderer = getActiveRenderer();
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});

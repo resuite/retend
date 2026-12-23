@@ -7,6 +7,7 @@ import { useAwait } from './await.js';
 import { useFragmentCtx } from './fragment.js';
 import { getActiveRenderer } from './renderer.js';
 import { branchState, withState } from './scope.js';
+import { latestOnly } from './utils.js';
 
 /**
  * @template {import('./renderer.js').RendererTypes} Types
@@ -207,19 +208,10 @@ export function For(list, fn, options) {
       }
     };
 
-    /**
-     * @param {V & {[Symbol.iterator]: () => Iterator<V>} | Promise<any>} listValue
-     */
-    const reactToListChanges = (listValue) => {
-      const current = ++version;
-      // A promise can settle after this For is gone, or after a newer list
-      // arrived; either way its result is dropped.
-      if (listValue instanceof Promise) {
-        listValue.then((resolved) => {
-          if (alive && current === version) processListChanges(resolved);
-        });
-      } else processListChanges(listValue);
-    };
+    const reactToListChanges = latestOnly((listValue) => {
+      // A promise can settle after this For is gone.
+      if (alive) processListChanges(listValue);
+    });
 
     /**
      * @param {any} listValue
@@ -319,7 +311,6 @@ export function For(list, fn, options) {
     };
 
     let alive = true;
-    let version = 0;
     if (list instanceof AsyncCell) useAwait()?.waitUntil(list);
     list.listen(reactToListChanges);
 

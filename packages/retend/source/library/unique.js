@@ -154,10 +154,7 @@ const retain = (inst, renderer) => {
  * @param {() => void} teardown
  */
 const scheduleTeardown = (host, teardown) => {
-  let done = false;
   const run = () => {
-    if (done) return;
-    done = true;
     host.removeEventListener('retend:activate', run);
     clearTimeout(timer);
     teardown();

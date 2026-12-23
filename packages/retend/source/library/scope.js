@@ -9,8 +9,7 @@ import { getActiveRenderer, setActiveRenderer } from './renderer.js';
 // note at the top of scope-definitions.js.
 import {
   commitPendingScopeLinks,
-  getScopeFamily,
-  hasLinkedScopes,
+  findProvider,
   linkScopes,
   trackScopeDefinition,
 } from './scope-definitions.js';
@@ -468,19 +467,8 @@ export function createScope(name) {
  */
 export function useScopeContext(Scope) {
   const snapshotCtx = getState();
-  // After a hot update, a provider and this consumer may hold different
-  // versions of the same scope. The nearest provider of any version in the
-  // family supplies the value, so a closer provider still shadows a farther
-  // one whichever version each holds.
-  const family = hasLinkedScopes() && Scope ? getScopeFamily(Scope) : null;
-  let link = snapshotCtx.scopes;
-  while (link) {
-    if (link.scope === Scope) return /** @type {T} */ (link.value);
-    if (family && getScopeFamily(link.scope) === family) {
-      return /** @type {T} */ (link.value);
-    }
-    link = link.parent;
-  }
+  const provider = Scope && findProvider(snapshotCtx.scopes, Scope);
+  if (provider) return /** @type {T} */ (provider.value);
 
   const scopeName = Scope?.key.description || 'UnknownScope';
   throw new MissingScopeError(scopeName);

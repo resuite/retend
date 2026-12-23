@@ -229,6 +229,24 @@ describe('scope identity across hot updates', () => {
     ).toThrow(MissingScopeError);
   });
 
+  it('keeps scopes from repeated calls distinct after an unrelated update', async () => {
+    const renderer = currentRenderer();
+    const defineForm = () => createScope<string>('NestedForm');
+    const outerForm = defineForm();
+    await nextEvaluation();
+    const innerForm = defineForm();
+    const Old = () => <i>old</i>;
+    const New = () => <i>new</i>;
+    await hotReloadModule({ default: New }, { default: Old });
+
+    const Consumer = consumerOf(outerForm);
+    const Inner = providerOf(innerForm, 'inner', () => <Consumer />);
+    const Outer = providerOf(outerForm, 'outer', () => <Inner />);
+
+    mount(() => withHMRBoundaries(Outer, [], undefined, renderer));
+    expect(bodyText(renderer)).toBe('outer');
+  });
+
   it('uses the nearest provider when versions of a scope are nested', async () => {
     const renderer = currentRenderer();
     const ThemeV1 = createScope<string>('NestedTheme');

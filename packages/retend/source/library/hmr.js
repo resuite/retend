@@ -19,8 +19,7 @@ import { createNodesFromTemplate } from './utils.js';
 /**
  * @typedef {Record<string, unknown> | undefined} ModuleNamespace
  * @typedef {[ModuleNamespace, ModuleNamespace, HotUpdateOptions?]} ModuleUpdate
- * The new module, the module it replaces, and, optionally, the options that
- * apply to this module in place of the ones the whole update was given.
+ * The new module, the module it replaces, and the options for this module.
  */
 
 /**
@@ -67,22 +66,20 @@ function migrateRoutes(previous, next) {
  * live instances.
  *
  * @param {ModuleUpdate[]} modules
- * @param {HotUpdateOptions} [options]
  */
-function applyHotUpdate(modules, options = {}) {
+function applyHotUpdate(modules) {
   const pairs =
     /** @type {Array<[Record<string, unknown>, Record<string, unknown>, HotUpdateOptions?]>} */ (
       modules.filter(([next, previous]) => next && previous)
     );
-  for (const [next, , own] of pairs) {
-    const { onEmptyModule } = own ?? options;
-    if (onEmptyModule && Object.keys(next).length === 0) {
-      onEmptyModule();
+  for (const [next, , options] of pairs) {
+    if (options?.onEmptyModule && Object.keys(next).length === 0) {
+      options.onEmptyModule();
       return;
     }
   }
-  for (const [newModule, oldModule, own] of pairs) {
-    if (!(own ?? options).strict) continue;
+  for (const [newModule, oldModule, options] of pairs) {
+    if (!options?.strict) continue;
     for (const [key, previous] of Object.entries(oldModule)) {
       if (typeof previous !== 'function' || !isRendered(previous)) continue;
       if (typeof newModule[key] !== 'function') {
@@ -207,9 +204,7 @@ function queueHotReload(newModule, oldModule, options) {
       const pending = queuedUpdates;
       queuedUpdates = [];
       scheduledFlush = null;
-      Promise.all(pending)
-        .then((modules) => applyHotUpdate(modules))
-        .then(resolve, reject);
+      Promise.all(pending).then(applyHotUpdate).then(resolve, reject);
     });
   });
   return scheduledFlush;
@@ -230,11 +225,6 @@ function isReplaced(component) {
  * @property {(error: unknown) => void} [onError]
  * Called when a replacement render throws, before the error propagates.
  * @property {() => void} [onCommit] Called after a replacement is written.
- * @property {(nodes: any[]) => boolean} [canWrite]
- * Whether rendered output can be written into the boundary's range. Output
- * that only means something to the parent it is appended to (a web
- * `ShadowRoot`, say) cannot; such a component is returned as it is and is not
- * updated in place.
  */
 
 /**
@@ -250,8 +240,7 @@ function isReplaced(component) {
  * @param {any[]} props
  * @param {Renderer<any>} renderer
  * @param {HMRBoundaryHooks} [hooks]
- * @returns {any} The renderer group holding the component's output, or the
- * output itself when the range cannot hold it (see `canWrite`).
+ * @returns {any} The renderer group holding the component's output.
  */
 function renderHMRBoundary(component, props, renderer, hooks = {}) {
   // In Dev mode and using HMR, components have a self-referential
@@ -297,21 +286,10 @@ function renderHMRBoundary(component, props, renderer, hooks = {}) {
   let disposed = false;
   let renderedComponent = latestComponent(cell.peek());
   let generation = createGeneration();
-  let inPlace = true;
   const isCurrent = () => renderedComponent === latestComponent(cell.peek());
-  /** @param {any[]} nodes */
-  const canWrite = (nodes) => hooks.canWrite?.(nodes) ?? true;
-  /** @param {Function} fn */
-  const warnNotUpdated = (fn) => {
-    console.warn(
-      `HMR: ${fn.name || 'A component'} renders output that cannot be ` +
-        'replaced in place, so it was not updated. Reload to see its changes.'
-    );
-  };
 
   const replace = () => {
     const next = latestComponent(cell.peek());
-    if (!inPlace) return warnNotUpdated(next);
     const attempt = createGeneration();
     let nodes;
     try {
@@ -321,11 +299,6 @@ function renderHMRBoundary(component, props, renderer, hooks = {}) {
       attempt.node.destroy();
       hooks.onError?.(error);
       throw error;
-    }
-
-    if (!canWrite(nodes)) {
-      attempt.node.destroy();
-      return warnNotUpdated(next);
     }
 
     withState(attempt, () => commit(nodes));
@@ -358,19 +331,15 @@ function renderHMRBoundary(component, props, renderer, hooks = {}) {
     replace();
   };
 
-  const nodes = withState(generation, () => render(renderedComponent));
-  inPlace = canWrite(nodes);
-  if (inPlace) withState(generation, () => commit(nodes));
+  withState(generation, () => commit(render(renderedComponent)));
   // Registered on the base node, which is torn down with the parent, so the
   // listener outlives this boundary's own generations but not the boundary.
   base.node.addDispose(() => {
     disposed = true;
   });
-  // Still listens when the output was returned as it is: an edit to this
-  // component should say why it did not apply rather than do nothing.
   withState(base, () => cell.listen(refresh));
 
-  return inPlace ? group : nodes;
+  return group;
 }
 
 /**

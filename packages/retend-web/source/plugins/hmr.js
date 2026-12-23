@@ -21,7 +21,7 @@ const options = {
  * @param {ModuleNamespace} oldModule - The previous module exports.
  */
 export async function hotReloadModule(newModule, oldModule) {
-  __HMR_RUNTIME.applyHotUpdate([[newModule, oldModule]], options);
+  __HMR_RUNTIME.applyHotUpdate([[newModule, oldModule, options]]);
 }
 
 /**
@@ -39,18 +39,14 @@ export function queueHotReload(newModule, oldModule) {
 
 /**
  * Renders a component inside a comment-delimited range that hot updates can
- * replace in place. A component whose output includes a `ShadowRoot` is
- * returned as it is instead, and is not updated in place.
+ * replace in place.
  *
  * @param {__HMR_UpdatableFn} tagname
  * @param {any[]} props
  * @param {JSX.JSXDevFileData | undefined} _fileData
  * @param {DOMRenderer} renderer
- * @returns {Node | Node[]}
+ * @returns {DocumentFragment}
  */
 export function withHMRBoundaries(tagname, props, _fileData, renderer) {
-  const output = __HMR_RUNTIME.renderHMRBoundary(tagname, props, renderer);
-  // Output returned as it is takes the same shape it has outside development.
-  if (Array.isArray(output) && output.length === 1) return output[0];
-  return output;
+  return __HMR_RUNTIME.renderHMRBoundary(tagname, props, renderer);
 }

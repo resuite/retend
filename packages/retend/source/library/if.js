@@ -6,6 +6,7 @@ import { useAwait } from './await.js';
 import { useFragmentCtx } from './fragment.js';
 import { getActiveRenderer } from './renderer.js';
 import { branchState, getState, withState } from './scope.js';
+import { latestOnly } from './utils.js';
 
 /**
  * @template T
@@ -69,7 +70,7 @@ export function If(value, fnOrObject, elseFn) {
         return;
       }
 
-      if (typeof fnOrObject === 'object' && fnOrObject !== null) {
+      if (typeof fnOrObject === 'object') {
         if (value && 'true' in fnOrObject) {
           return renderer.handleComponent(fnOrObject.true, [value]);
         }
@@ -108,7 +109,7 @@ export function If(value, fnOrObject, elseFn) {
         if (typeof fnOrObject === 'function') {
           caller = _value ? fnOrObject : elseFn;
           if (!caller) return [];
-        } else if (typeof fnOrObject === 'object' && fnOrObject !== null) {
+        } else if (typeof fnOrObject === 'object') {
           if (_value && 'true' in fnOrObject) caller = fnOrObject.true;
           else if (!_value && 'false' in fnOrObject) caller = fnOrObject.false;
           else return [];
@@ -138,17 +139,7 @@ export function If(value, fnOrObject, elseFn) {
       stateSnapshot.node.activate();
     };
 
-    // Only the latest value may render: a promise that settles after a newer
-    // value arrived would replace the live branch with a stale one.
-    let version = 0;
-    /** @param {any} nextValue */
-    const onValue = (nextValue) => {
-      const current = ++version;
-      if (!(nextValue instanceof Promise)) return processValueChange(nextValue);
-      nextValue.then((resolved) => {
-        if (current === version) processValueChange(resolved);
-      });
-    };
+    const onValue = latestOnly(processValueChange);
 
     // It is important that the listener is registered first.
     value.listen(onValue);
