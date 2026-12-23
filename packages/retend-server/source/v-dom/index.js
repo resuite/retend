@@ -358,30 +358,15 @@ export class VDomTokenList {
   }
 }
 
-/**
- * A valid attribute name, as the DOM defines it: at least one character, and
- * no ASCII whitespace, NULL, `/`, `=` or `>`.
- */
-const INVALID_ATTRIBUTE_NAME_CHARACTERS = new Set([
-  '\t',
-  '\n',
-  '\f',
-  '\r',
-  ' ',
-  '\0',
-  '/',
-  '=',
-  '>',
-]);
+/** What an attribute name cannot be, as the DOM defines it; nor hold NULL. */
+const INVALID_ATTRIBUTE_NAME = /^$|[\t\n\f\r /=>]/;
 
-/** @param {string} name */
-function isValidAttributeName(name) {
-  if (name.length === 0) return false;
-  for (const character of name) {
-    if (INVALID_ATTRIBUTE_NAME_CHARACTERS.has(character)) return false;
-  }
-  return true;
-}
+/**
+ * One declaration of a `style` attribute. A `;` inside quotes or parentheses,
+ * as in `url(data:image/png;base64,...)`, does not end it.
+ */
+const STYLE_DECLARATION =
+  /(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^)"'])*\)|[^;"'(])+/g;
 
 /**
  * The inline style of a virtual element, kept in its `style` attribute.
@@ -396,9 +381,8 @@ export class VStyleDeclaration {
   /** @returns {Map<string, string>} */
   #read() {
     const entries = new Map();
-    for (const declaration of (this.element.getAttribute('style') ?? '').split(
-      ';'
-    )) {
+    const style = this.element.getAttribute('style') ?? '';
+    for (const [declaration] of style.matchAll(STYLE_DECLARATION)) {
       const colon = declaration.indexOf(':');
       if (colon === -1) continue;
       const name = declaration.slice(0, colon).trim();
@@ -524,7 +508,7 @@ export class VElement extends VNode {
   setAttribute(name, value) {
     // The same rule as the DOM: a name that would end the attribute or the
     // tag when written out is refused.
-    if (!isValidAttributeName(name)) {
+    if (INVALID_ATTRIBUTE_NAME.test(name) || name.includes('\0')) {
       throw new DOMException(
         `"${name}" is not a valid attribute name.`,
         'InvalidCharacterError'
@@ -883,7 +867,6 @@ export class VStorage {
  * @param {string} selector
  */
 function matchesSelector(element, selector) {
-  if (typeof selector !== 'string') return false;
   if (selector.startsWith('#')) {
     return element.getAttribute('id') === selector.slice(1);
   }

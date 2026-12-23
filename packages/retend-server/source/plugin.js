@@ -9,8 +9,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import path, { resolve } from 'node:path';
 import { resolveConfig, createRunnableDevEnvironment } from 'vite';
 
-import { redirectPages } from './redirect-pages.js';
-import { buildPath, RedirectOutputArtifact } from './server.js';
+import {
+  buildPath,
+  RedirectOutputArtifact,
+  RedirectPageArtifact,
+} from './server.js';
 
 /**
  * @typedef {object} SharedData
@@ -257,11 +260,20 @@ function staticBuildPlugin(sharedData) {
             })
           );
         }
-        // Every page finishes before the environment closes, even when one
-        // fails; the first failure then fails the build.
+        // Every page finishes before the environment closes, even when some
+        // fail; the build then fails with all of their errors.
         const built = await Promise.allSettled(buildingPages);
-        const failure = built.find((result) => result.status === 'rejected');
-        if (failure) throw failure.reason;
+        const errors = built.flatMap((result) =>
+          result.status === 'rejected' ? [result.reason] : []
+        );
+        if (errors.length === 1) throw errors[0];
+        if (errors.length > 1) {
+          const messages = errors.map((error) => error.message);
+          throw new AggregateError(
+            errors,
+            `${errors.length} pages could not be built:\n${messages.join('\n')}`
+          );
+        }
         const cssImports = [
           ...runner.evaluatedModules.idToModuleMap.keys(),
         ].filter((id) => id.endsWith('.css'));
@@ -290,7 +302,8 @@ function staticBuildPlugin(sharedData) {
           const existing = pagesByName.get(artifact.name);
           if (
             !existing ||
-            (redirectPages.has(existing) && !redirectPages.has(artifact))
+            (existing instanceof RedirectPageArtifact &&
+              !(artifact instanceof RedirectPageArtifact))
           ) {
             existing?.contents.close();
             pagesByName.set(artifact.name, artifact);

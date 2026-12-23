@@ -174,6 +174,30 @@ test('a page built by two paths is emitted once', async () => {
   );
 });
 
+test('a static build reports every page that could not be built', async () => {
+  await assert.rejects(
+    buildSite(
+      ['/', '/one', '/two'],
+      `[{ path: '/', component: () => 'Home' }]`
+    ),
+    (error) => {
+      assert.match(error.message, /page for \/one\./);
+      assert.match(error.message, /page for \/two\./);
+      return true;
+    }
+  );
+});
+
+test('a page with non-ASCII characters gets a decoded file name and no redirect', async () => {
+  const outputs = await buildRoutes('/café', [
+    { path: '/café', component: () => 'Café' },
+  ]);
+  assert.deepEqual(
+    outputs.map((output) => output.name),
+    ['café.html']
+  );
+});
+
 test('a failed static build puts the global context back', async () => {
   const before = getGlobalContext();
   await assert.rejects(

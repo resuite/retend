@@ -15,7 +15,7 @@ import { createRouterRoot } from 'retend/router';
 
 import { addMetaListener } from './meta.js';
 
-export * from './render-to-string.js';
+export { renderToString } from './render-to-string.js';
 
 /**
  * @template [M={}]

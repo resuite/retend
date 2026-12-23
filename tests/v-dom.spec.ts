@@ -220,4 +220,36 @@ describe('Server HTML of text-only elements', () => {
       expect(renderToString(element, window)).toBe(`<${tag}>Home</${tag}>`);
     }
   });
+
+  it('keeps script text from swallowing the rest of the page', () => {
+    const window = new VWindow();
+    const page = window.document.createElement('div');
+    const script = window.document.createElement('script');
+    script.setAttribute('type', 'application/json');
+    const text = '{"bio":"<!--<script></script>"}';
+    // The tags are split over text nodes, which the parser joins.
+    script.append(text.slice(0, 16), text.slice(16));
+    const after = window.document.createElement('p');
+    page.append(script, after);
+
+    const html = renderToString(page as never, window);
+    const parsed = new DOMParser().parseFromString(html, 'text/html');
+    expect(parsed.querySelector('div > p')).not.toBeNull();
+    const parsedText = parsed.querySelector('script')?.textContent ?? '';
+    expect(JSON.parse(parsedText)).toEqual(JSON.parse(text));
+  });
+
+  it('keeps a data URI whole when another style changes', () => {
+    const window = new VWindow();
+    const element = window.document.createElement('div');
+    const image = 'url(data:image/png;base64,AAAA)';
+    const quoted = 'url("data:image/svg+xml;utf8,<svg>)</svg>")';
+    element.setAttribute('style', `background: ${image}; mask: ${quoted}`);
+
+    element.style.setProperty('color', 'red');
+    expect(element.style.getPropertyValue('background')).toBe(image);
+    expect(element.getAttribute('style')).toBe(
+      `background: ${image}; mask: ${quoted}; color: red`
+    );
+  });
 });

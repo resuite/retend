@@ -13,8 +13,7 @@ import { promises as fs } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { addMetaListener } from './meta.js';
-import { redirectPages } from './redirect-pages.js';
-import { renderToString } from './render-to-string.js';
+import { escapeHTML, renderToString } from './render-to-string.js';
 
 export class OutputArtifact {}
 export class HtmlOutputArtifact extends OutputArtifact {
@@ -30,6 +29,13 @@ export class HtmlOutputArtifact extends OutputArtifact {
     this.stringify = stringify;
   }
 }
+
+/**
+ * A page that only redirects to another. A rendered page of the same name
+ * takes its place.
+ * @internal
+ */
+export class RedirectPageArtifact extends HtmlOutputArtifact {}
 
 export class RedirectOutputArtifact extends OutputArtifact {
   /**
@@ -161,7 +167,7 @@ async function renderPath(options) {
       };
 
       outputs.push(new HtmlOutputArtifact(name, window, stringify));
-      if (path === finalPath || skipRedirects) return;
+      if (skipRedirects || urlOf(path).href === urlOf(finalPath).href) return;
 
       // Add redirect to both HTML and _redirects file
       const redirectContent = generateRedirectHtmlContent(finalPath);
@@ -176,13 +182,13 @@ async function renderPath(options) {
         new RedirectOutputArtifact('_redirects', `${redirectEntry}\n`)
       );
 
-      const redirectPage = new HtmlOutputArtifact(
-        htmlFileName(path),
-        redirectWindow,
-        () => redirectContent
+      outputs.push(
+        new RedirectPageArtifact(
+          htmlFileName(path),
+          redirectWindow,
+          () => redirectContent
+        )
       );
-      redirectPages.add(redirectPage);
-      outputs.push(redirectPage);
     }
   );
 
@@ -241,27 +247,22 @@ function createVNodeFromParsedNode(node, window) {
   return null;
 }
 
-/**
- * Splits a path into its pathname and the query and hash after it.
- * @param {string} path
- */
-function splitPath(path) {
-  const index = path.search(/[?#]/);
-  return index === -1
-    ? { pathname: path, rest: '' }
-    : { pathname: path.slice(0, index), rest: path.slice(index) };
+/** @param {string} path */
+function urlOf(path) {
+  return new URL(`http://localhost${path}`);
 }
 
 /**
  * The HTML file a path is built into: `/` and `/docs/` into an `index.html`,
- * `/about` into `about.html`. The query and hash are not part of it.
+ * `/about` into `about.html`. The query and hash are not part of it. File
+ * names are not percent-encoded, as servers look a decoded path up.
  *
  * @param {string} path
  */
 function htmlFileName(path) {
-  const pathname = splitPath(path).pathname.replace(/^\/+/, '');
-  if (pathname === '' || pathname.endsWith('/')) return `${pathname}index.html`;
-  return `${pathname}.html`;
+  const name = decodeURI(urlOf(path).pathname.slice(1));
+  if (name === '' || name.endsWith('/')) return `${name}index.html`;
+  return `${name}.html`;
 }
 
 /**
@@ -271,23 +272,9 @@ function htmlFileName(path) {
  * @param {string} path
  */
 function builtFileUrl(path) {
-  const { pathname, rest } = splitPath(path);
-  if (pathname === '' || pathname.endsWith('/'))
-    return `${pathname || '/'}${rest}`;
-  return `${pathname}.html${rest}`;
-}
-
-/**
- * @param {string} text
- * @returns {string}
- */
-function escapeHTML(text) {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+  const { pathname, search, hash } = urlOf(path);
+  const extension = pathname.endsWith('/') ? '' : '.html';
+  return `${pathname}${extension}${search}${hash}`;
 }
 
 /**
