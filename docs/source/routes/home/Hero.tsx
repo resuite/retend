@@ -59,8 +59,8 @@ export function Hero() {
           filename="Tickets.tsx"
           tone="dark"
           highlight={[2, 3, 4]}
-          class="md:absolute md:top-[9%] md:left-[5%] md:w-[50%]"
           footer={<CodeFooter quantity={quantity} total={total} />}
+          class="md:absolute md:top-[9%] md:left-[5%] md:w-[50%]"
         />
         <TicketCard
           quantity={quantity}
@@ -68,8 +68,8 @@ export function Hero() {
           total={total}
           seats={SEATS}
           price={PRICE}
-          onChange={changeQuantity}
           class="md:absolute md:top-[15%] md:right-[5%] md:w-[42%]"
+          onChange={changeQuantity}
         />
       </PaintingPanel>
     </section>

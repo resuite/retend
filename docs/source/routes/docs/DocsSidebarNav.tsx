@@ -49,7 +49,7 @@ function SidebarNode(props: SidebarNodeProps) {
 
   return (
     <li>
-      <details class="group" open={isGroupActive}>
+      <details open={isGroupActive} class="group">
         <summary class="text-fg-muted hover:text-brand cursor-pointer list-none py-1 text-sm transition-colors [&::-webkit-details-marker]:hidden">
           <div class="flex items-center gap-2">
             <svg
@@ -90,7 +90,7 @@ export function SidebarNav(props: SidebarNavProps) {
     <>
       <div class="mb-2 flex items-center justify-between lg:hidden">
         <h1 class="text-fg text-xl tracking-tight">Documentation</h1>
-        <button type="button" onClick={toggle} class="text-fg p-2">
+        <button type="button" class="text-fg p-2" onClick={toggle}>
           <svg
             xmlns="http://www.w3.org/2000/svg"
             width="20"
@@ -112,8 +112,8 @@ export function SidebarNav(props: SidebarNavProps) {
         Documentation
       </h1>
       <nav
-        class="flex flex-col gap-7 overflow-y-auto pb-4"
         aria-label="Documentation pages"
+        class="flex flex-col gap-7 overflow-y-auto pb-4"
       >
         <ul class="flex flex-col gap-3">
           {For(

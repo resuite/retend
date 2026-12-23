@@ -54,8 +54,8 @@ export function Swatch(props: SwatchProps) {
   return (
     <div ref={rootRef} class="flex items-center gap-3">
       <div
-        style={chipStyle}
         class="border-line-strong text-small grid size-11 shrink-0 place-items-center rounded-md border font-semibold"
+        style={chipStyle}
       >
         {If(against, () => (
           <span>Aa</span>

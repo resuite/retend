@@ -65,9 +65,9 @@ export function Footer() {
       <div class="flex flex-col justify-between gap-12 px-5 py-14 sm:px-8 md:flex-row md:px-10">
         <div class="flex max-w-xs flex-col gap-3">
           <Link
-            class="text-ink text-xl tracking-[-0.02em]"
             href="/"
             aria-label="Retend home"
+            class="text-ink text-xl tracking-[-0.02em]"
           >
             retend
           </Link>

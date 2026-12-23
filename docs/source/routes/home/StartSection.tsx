@@ -14,8 +14,8 @@ export function StartSection() {
     >
       <PaintingPanel
         painting={paintings.octoberDay}
-        class="flex flex-col items-center px-5 pt-20 sm:px-10 md:h-[44rem] md:pt-24"
         imageClass="object-[50%_30%]"
+        class="flex flex-col items-center px-5 pt-20 sm:px-10 md:h-[44rem] md:pt-24"
       >
         <div
           aria-hidden="true"

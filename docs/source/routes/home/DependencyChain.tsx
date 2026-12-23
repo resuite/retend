@@ -33,8 +33,8 @@ export function DependencyChain(props: DependencyChainProps) {
 
   return (
     <figure
-      class={['grid grid-cols-[1fr_2rem_1fr] items-center', className]}
       aria-label="How the Cells in the demo depend on each other"
+      class={['grid grid-cols-[1fr_2rem_1fr] items-center', className]}
     >
       <ChainNode node={nodes.query} focus={focus} />
       <span />

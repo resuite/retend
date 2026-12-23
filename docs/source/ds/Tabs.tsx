@@ -70,8 +70,8 @@ export function Tabs(props: TabsProps) {
       <div
         role="tablist"
         aria-label={label}
-        onKeyDown={handleKeyDown}
         class="border-line bg-sunken flex gap-1 border-b px-2 pt-2"
+        onKeyDown={handleKeyDown}
       >
         {For(
           states,
@@ -83,8 +83,8 @@ export function Tabs(props: TabsProps) {
               aria-controls={`${base}-panel-${state.tab.id}`}
               aria-selected={state.isActive}
               tabIndex={state.tabIndex}
-              onClick={select(state.tab.id)}
               class="text-small text-ink-soft hover:text-ink aria-selected:border-accent aria-selected:bg-raised aria-selected:text-ink focus-visible:outline-accent rounded-t-md border-b-2 border-transparent px-3 py-1.5 font-medium focus-visible:outline-2 focus-visible:-outline-offset-2"
+              onClick={select(state.tab.id)}
             >
               {state.tab.label}
             </button>

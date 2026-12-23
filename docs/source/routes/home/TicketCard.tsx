@@ -69,9 +69,9 @@ export function TicketCard(props: TicketCardProps) {
           <span class="text-ink-faint">Tickets</span>
           <span class="flex items-center gap-3">
             <Button
-              class={STEP_CLASS}
               disabled={atMin}
               aria-label="Remove a ticket"
+              class={STEP_CLASS}
               onClick={() => change(-1)}
             >
               {'−'}
@@ -80,9 +80,9 @@ export function TicketCard(props: TicketCardProps) {
               {quantity}
             </output>
             <Button
-              class={STEP_CLASS}
               disabled={atMax}
               aria-label="Add a ticket"
+              class={STEP_CLASS}
               onClick={() => change(1)}
             >
               +
