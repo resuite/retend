@@ -5,6 +5,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type * as RendererModule from '../source/gpui-renderer';
 import type { RetendGpuiRenderer } from '../source/gpui-renderer';
 
+interface TestContext {
+  name: string;
+}
+
 const state = vi.hoisted(() => ({
   renderers: [] as RetendGpuiRenderer[],
   modules: new Map<string, unknown>(),
@@ -33,6 +37,19 @@ vi.mock('../source/native/addon', async (importOriginal) => {
   };
 });
 
+vi.mock('vite/module-runner', () => ({
+  ESModulesEvaluator: class {},
+  createNodeImportMeta: () => ({}),
+  ModuleRunner: class {
+    async import(path: string) {
+      return state.modules.get(path);
+    }
+    clearCache() {}
+    async close() {}
+  },
+}));
+
+import { useAppContext } from '../source/application';
 import { startProductionApp } from '../source/runtime/production';
 import { useWindow } from '../source/window';
 
@@ -109,4 +126,72 @@ it('closes a later production window that fails to render', async () => {
   expect(state.renderers).toHaveLength(2);
   expect(isDisposed(state.renderers[0])).toBe(false);
   expect(isDisposed(state.renderers[1])).toBe(true);
+});
+
+it('unmounts development windows before the application cleans up', async () => {
+  const exit = mockExit();
+  const events: string[] = [];
+  class Application {
+    readonly context = { name: 'app' };
+    init(): void {}
+    cleanup(): void {
+      events.push('application cleanup');
+    }
+  }
+  function Root() {
+    onSetup(() => () => {
+      const context = useAppContext() as TestContext;
+      events.push(`window teardown sees ${context.name}`);
+    });
+    return null;
+  }
+  state.modules.set('/app.ts', { default: Application });
+  state.modules.set('/main.tsx', { default: Root });
+  const sent: unknown[] = [];
+  const send = process.send;
+  process.send = ((message: unknown) => {
+    sent.push(message);
+    return true;
+  }) as typeof process.send;
+
+  try {
+    // The test runner uses process messages itself, so the dev child's own
+    // listeners are called directly instead of emitting on the process.
+    type Listener = (...args: unknown[]) => void;
+    const listeners = (event: string) =>
+      process.listeners(event as 'message') as unknown as Listener[];
+    const added = (event: string, before: Listener[]) =>
+      listeners(event).filter((listener) => !before.includes(listener));
+    const beforeImport = listeners('message');
+    await import('../source/runtime/dev-child');
+    const [onInit] = added('message', beforeImport);
+    const beforeInit = listeners('disconnect');
+    onInit({
+      channel: 'retend-gpui',
+      type: 'init',
+      appName: 'Test',
+      icon: null,
+      identifier: 'dev.retend.test',
+      root: '/',
+      publicDir: null,
+      application: '/app.ts',
+      entry: '/main.tsx',
+      system: {},
+      options: windowOptions,
+    });
+    await vi.waitFor(() =>
+      expect(sent).toContainEqual({
+        channel: 'retend-gpui',
+        type: 'application-ready',
+      })
+    );
+
+    const [onDisconnect] = added('disconnect', beforeInit);
+    onDisconnect();
+    await vi.waitFor(() => expect(exit).toHaveBeenCalled());
+
+    expect(events).toEqual(['window teardown sees app', 'application cleanup']);
+  } finally {
+    process.send = send;
+  }
 });

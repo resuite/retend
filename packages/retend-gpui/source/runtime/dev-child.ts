@@ -65,10 +65,15 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
   setGlobalContext({ globalData });
   setAssetBase(message.publicDir ?? message.root);
 
-  const closeWindow = (window: RuntimeGpuiWindow): void => {
-    if (!windows.delete(window)) return;
+  const disposeWindow = (window: RuntimeGpuiWindow): boolean => {
+    if (!windows.delete(window)) return false;
     window.dispose();
     window.renderer.dispose();
+    return true;
+  };
+
+  const closeWindow = (window: RuntimeGpuiWindow): void => {
+    if (!disposeWindow(window)) return;
     if (windows.size === 0 && !shutdownPromise) void shutdown();
   };
 
@@ -89,9 +94,10 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
     shutdownPromise ??= (async () => {
       process.off('message', onMessage);
       process.off('disconnect', onDisconnect);
+      // Windows go first, the reverse of startup, so their components can
+      // still use the application and its context while they tear down.
+      for (const window of windows) disposeWindow(window);
       await cleanupApplication();
-
-      for (const window of windows) closeWindow(window);
 
       try {
         await runner?.close();
@@ -301,8 +307,9 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
 
     if (payload.type === 'full-reload') {
       try {
-        await cleanupApplication();
+        // Windows unmount before the application cleans up, as at shutdown.
         for (const window of windows) window.renderer.unmount();
+        await cleanupApplication();
         globalData.clear();
         runner?.clearCache();
         await loadApplication();
