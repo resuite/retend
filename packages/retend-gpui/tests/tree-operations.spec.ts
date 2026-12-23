@@ -75,3 +75,34 @@ describe('logical tree insertion', () => {
     expect(content.parent).toBe(group);
   });
 });
+
+describe('content given more than once', () => {
+  it('puts a node written into a range twice inside the range, once', () => {
+    const renderer = createRenderer();
+    const parent = renderer.createContainer('div');
+    const group = renderer.createGroup();
+    const range = createRange(group);
+    const sibling = renderer.createContainer('div');
+    const a = renderer.createContainer('div');
+    const b = renderer.createContainer('div');
+    appendNodes(parent, [group, sibling]);
+    renderer.render(() => parent);
+
+    writeRange(range, [a, b, a]);
+
+    // As in the DOM, the node goes where it was given last.
+    expect(parent.children).toEqual([range[0], b, a, range[1], sibling]);
+    expect(debugTree(renderer).poisoned).toBe(false);
+  });
+
+  it('appends a node given twice once', () => {
+    const renderer = createRenderer();
+    const parent = renderer.createContainer('div');
+    const a = renderer.createContainer('div');
+    const b = renderer.createContainer('div');
+
+    appendNodes(parent, [a, b, a]);
+
+    expect(parent.children).toEqual([b, a]);
+  });
+});
