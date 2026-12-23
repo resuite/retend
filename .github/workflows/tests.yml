@@ -3,7 +3,7 @@ name: Run Tests (pnpm)
 on:
   workflow_call:
   pull_request:
-    branches: [main]
+    branches: [main, next]
 
 jobs:
   build:
