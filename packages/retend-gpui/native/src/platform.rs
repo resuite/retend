@@ -489,17 +489,39 @@ fn system_preferences_event(window: &Window) -> crate::events::NativeWindowEvent
     crate::events::NativeWindowEventPayload::system(system_theme(window), system_accent_color())
 }
 
+/// Marks a background watcher as running for as long as it is held, and as
+/// stopped when dropped, however the watcher ends: by returning, or by its
+/// task being dropped when the app quits.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+struct WatcherFlag(&'static std::sync::atomic::AtomicBool);
+
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+impl WatcherFlag {
+    /// Claims the flag, or returns `None` when a watcher is already running.
+    fn claim(flag: &'static std::sync::atomic::AtomicBool) -> Option<Self> {
+        (!flag.swap(true, std::sync::atomic::Ordering::AcqRel)).then_some(Self(flag))
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+impl Drop for WatcherFlag {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn start_accent_watcher(cx: &mut App) {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::AtomicBool;
 
     static WATCHING: AtomicBool = AtomicBool::new(false);
-    if WATCHING.swap(true, Ordering::AcqRel) {
+    let Some(watching) = WatcherFlag::claim(&WATCHING) else {
         return;
-    }
+    };
 
     let mut last_accent = system_accent_color();
     cx.spawn(async move |cx| {
+        let _watching = watching;
         loop {
             cx.background_executor()
                 .timer(Duration::from_millis(500))
@@ -513,7 +535,6 @@ fn start_accent_watcher(cx: &mut App) {
                 crate::events::broadcast_accent_color(accent);
             }
         }
-        WATCHING.store(false, Ordering::Release);
     })
     .detach();
 }
@@ -1785,5 +1806,19 @@ mod tests {
         assert_eq!(failure.code, "CLOSED_WINDOW");
         assert!(receiver.try_recv().is_err());
         crate::runtime().lock().unwrap().close_window(window_id);
+    }
+
+    #[test]
+    fn a_watcher_flag_is_released_however_the_watcher_ends() {
+        use std::sync::atomic::AtomicBool;
+
+        static FLAG: AtomicBool = AtomicBool::new(false);
+        let first = WatcherFlag::claim(&FLAG).expect("nothing is watching yet");
+        assert!(WatcherFlag::claim(&FLAG).is_none(), "one watcher at a time");
+
+        // Dropping the flag, as when the app quits and its task is dropped,
+        // lets a watcher start again.
+        drop(first);
+        assert!(WatcherFlag::claim(&FLAG).is_some());
     }
 }
