@@ -495,3 +495,39 @@ DevTools had no tests. Its tests live in `tests/devtools/` in the browser
 suite, which now resolves DevTools' `@/` imports. The hot-update test
 simulates development mode by giving every component a hot-reload boundary,
 since the test build cannot switch the development flag on.
+
+## GPUI
+
+### Disabled buttons swallow presses, as browsers do (GPUI-RUST-01)
+
+A press on a disabled `<button>` or anything inside it fires no `mousedown`,
+`mouseup`, `click` or `dblclick` on the button, its children or its
+ancestors. It does not count as a mouse down outside anything, and the
+button does not enter `:active`. `contextmenu` is not a press and still
+fires.
+
+- Not chosen: stopping only the button's own handlers, which would still let
+  a parent's `onClick` fire.
+- Commit: `d4e4aae9`.
+
+### `showMenu` opens at its position, unless that is the click (GPUI-RUST-04)
+
+On macOS, a menu requested during a right-click opens from the click's event
+only when its position is within 4 points of the click; that keeps the items
+AppKit adds there, such as Writing Tools and Services. Anywhere else it opens
+at the position given.
+
+- Not chosen: always opening at the position, which would lose those items in
+  the text menu.
+- Only the decision is unit-tested; the AppKit menu loop cannot run in a test.
+- Commit: `2ec09c6c`.
+
+### Other behaviour
+
+- A node given twice to `writeRange` or `appendNodes` goes in once, at its
+  last place, as in the DOM (GPUI-02, `897a9afd`).
+- In development, windows unmount before the application's `cleanup()` runs
+  and its context is cleared, at shutdown and on a full reload (GPUI-05,
+  `a36cfa83`). Production closes its last window before cleaning up already.
+- If the first window of a production app fails to render, the app shuts
+  down with exit code 1 after running its cleanup (GPUI-04, `5e1c9824`).
