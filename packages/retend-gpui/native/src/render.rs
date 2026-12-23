@@ -375,6 +375,34 @@ macro_rules! with_mouse_buttons {
     };
 }
 
+/// Stops presses on a disabled button from reaching the listeners of its
+/// ancestors. Its children's listeners run first and emit nothing, since
+/// their paths have no press events (see `DISABLED_PRESS_EVENTS`). A
+/// `contextmenu` is not a press and still fires.
+fn swallow_presses<T: StatefulInteractiveElement>(
+    mut element: T,
+    window_id: WindowId,
+    id: NodeId,
+) -> T {
+    for button in [
+        MouseButton::Left,
+        MouseButton::Right,
+        MouseButton::Middle,
+        MouseButton::Navigate(NavigationDirection::Back),
+        MouseButton::Navigate(NavigationDirection::Forward),
+    ] {
+        element = element
+            .on_mouse_down(button, move |event, window, cx| {
+                // Emits only a press-triggered contextmenu: the path of a
+                // disabled button has no mouse down and no outside targets.
+                emit_mouse_down(window_id, id, event, window, cx);
+                cx.stop_propagation();
+            })
+            .on_mouse_up(button, |_, _, cx| cx.stop_propagation());
+    }
+    element.on_click(|_, _, cx| cx.stop_propagation())
+}
+
 fn with_native_events<T: StatefulInteractiveElement>(
     mut element: T,
     interest: EventInterest,
@@ -1058,6 +1086,16 @@ where
         subscriptions: interest.subscriptions | node.subscriptions,
         ..interest
     };
+    // Inside a disabled button, presses are swallowed (see the button below),
+    // so its children do not listen for them.
+    let children_interest = if node.is_disabled_button() {
+        EventInterest {
+            subscriptions: interest.subscriptions & !crate::tree::DISABLED_PRESS_EVENTS,
+            outside_mouse_down: false,
+        }
+    } else {
+        interest
+    };
     let runtime = runtime_state.clone();
     let scroll_handle = runtime_state.scroll_handle(id);
     // Extents only matter where a direct text child's box is otherwise
@@ -1118,7 +1156,7 @@ where
                     runtime_state,
                     generation,
                     resolve_style,
-                    interest,
+                    children_interest,
                     selection,
                 )),
             };
@@ -1152,14 +1190,14 @@ where
                 }
             }
             let interest = if button {
-                EventInterest {
-                    // GPUI only maps Enter/Space to a click when a click listener exists.
-                    subscriptions: if disabled {
-                        0
-                    } else {
-                        interest.subscriptions | event_bit(NativeEventId::Click)
-                    },
-                    ..interest
+                if disabled {
+                    children_interest
+                } else {
+                    EventInterest {
+                        // GPUI only maps Enter/Space to a click when a click listener exists.
+                        subscriptions: interest.subscriptions | event_bit(NativeEventId::Click),
+                        ..interest
+                    }
                 }
             } else {
                 interest
@@ -1185,6 +1223,11 @@ where
                     runtime_state,
                     pseudo,
                 );
+                let element = if disabled {
+                    swallow_presses(element, node.window_id, id)
+                } else {
+                    element
+                };
                 element.into_any_element()
             } else {
                 element.into_any_element()
@@ -3232,6 +3275,103 @@ mod tests {
             property: PropertyId::TabIndex,
             value: PropertyValue::Number(0.0),
         }
+    }
+
+    #[gpui::test]
+    fn disabled_buttons_swallow_presses_for_themselves_their_content_and_ancestors(
+        cx: &mut TestAppContext,
+    ) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let (outer, button, label, popover) = (root_id + 1, root_id + 2, root_id + 3, root_id + 4);
+        let press_events = [
+            NativeEventId::MouseDown,
+            NativeEventId::MouseUp,
+            NativeEventId::Click,
+            NativeEventId::MouseDownOutside,
+        ];
+        let mut commands = vec![
+            container(outer),
+            absolute_box(outer, 100.0, 100.0, 120.0),
+            Command::CreateNode {
+                id: button,
+                kind: ElementKind::Button,
+            },
+            absolute_box(button, 10.0, 10.0, 80.0),
+            Command::SetProperty {
+                id: button,
+                property: PropertyId::Disabled,
+                value: PropertyValue::Boolean(true),
+            },
+            container(label),
+            absolute_box(label, 10.0, 10.0, 40.0),
+            container(popover),
+            absolute_box(popover, 400.0, 400.0, 40.0),
+            subscribe(popover, NativeEventId::MouseDownOutside),
+            insert(root_id, outer),
+            insert(outer, button),
+            insert(button, label),
+            insert(root_id, popover),
+        ];
+        for id in [outer, button, label] {
+            for event in [
+                NativeEventId::MouseDown,
+                NativeEventId::MouseUp,
+                NativeEventId::Click,
+            ] {
+                commands.push(subscribe(id, event));
+            }
+        }
+        commands.push(subscribe(button, NativeEventId::ContextMenu));
+        let (window_id, _, cx) = open_global_window(cx, root_id, commands);
+        let presses = |events: Vec<(WindowId, events::NativeEventPayload)>| -> Vec<_> {
+            events
+                .into_iter()
+                .filter(|(_, event)| {
+                    press_events
+                        .iter()
+                        .any(|kind| event.event_id == *kind as u16)
+                })
+                .map(|(_, event)| (event.event_id, event.target_id))
+                .collect()
+        };
+
+        // On the label inside the button, and on the button itself.
+        for target in [point(px(125.0), px(125.0)), point(px(185.0), px(185.0))] {
+            cx.simulate_click(target, Modifiers::default());
+            finish_test_frames(cx);
+            assert_eq!(presses(crate::events::take_test_emitted_events()), vec![]);
+        }
+
+        // Its context menu is not a press and still opens.
+        if CONTEXT_MENU_ON_PRESS {
+            cx.simulate_mouse_down(
+                point(px(125.0), px(125.0)),
+                MouseButton::Right,
+                Modifiers::default(),
+            );
+            finish_test_frames(cx);
+            let menus: Vec<_> = crate::events::take_test_emitted_events()
+                .into_iter()
+                .filter(|(_, event)| event.event_id == NativeEventId::ContextMenu as u16)
+                .collect();
+            assert_eq!(menus.len(), 1);
+            cx.simulate_mouse_up(
+                point(px(125.0), px(125.0)),
+                MouseButton::Right,
+                Modifiers::default(),
+            );
+            finish_test_frames(cx);
+            crate::events::take_test_emitted_events();
+        }
+
+        // Pressing the outer box next to the button still works.
+        cx.simulate_click(point(px(105.0), px(105.0)), Modifiers::default());
+        finish_test_frames(cx);
+        let outside = presses(crate::events::take_test_emitted_events());
+        assert!(outside.contains(&(NativeEventId::Click as u16, outer)));
+        assert!(outside.contains(&(NativeEventId::MouseDownOutside as u16, popover)));
+
+        crate::runtime().lock().unwrap().close_window(window_id);
     }
 
     /// Opens a window over the global tree with `root_id` and the given
