@@ -6,7 +6,6 @@ import {
   MatchResult,
   MatchedRoute,
   Outlet,
-  RouteTree,
   Router,
   createRouterRoot,
   defineRoutes,
@@ -723,14 +722,16 @@ describe('Router Matching', () => {
     expect(layout.child).toBe(page);
   });
 
-  it('should mark single-segment dynamic and wildcard routes written with a slash', () => {
-    const tree = RouteTree.fromRouteRecords([
-      { path: '/:id', component: () => 'Item' },
-      { path: '/*', component: () => 'Anything' },
-    ]);
-    const [dynamic, wildcard] = tree.roots as EagerRoute<unknown>[];
+  it('should keep percent-encoding in the full path of a wildcard route', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'file', path: '/files/*', component: () => 'File' },
+      ]),
+    });
 
-    expect(dynamic.isDynamic).toBe(true);
-    expect(wildcard.isWildcard).toBe(true);
+    for (const path of ['/files/a%3Fb', '/files/100%25', '/files/a%2Fb']) {
+      await router.navigate(path);
+      expect(router.getCurrentRoute().get().fullPath).toBe(path);
+    }
   });
 });

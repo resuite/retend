@@ -152,8 +152,6 @@ export class EagerRoute extends Route {
   /** @type {T | null} */ component = null;
   /** @type {string | null} */ transitionType = null;
   /** @type {boolean} */ isActive = false;
-  /** @type {boolean} */ isDynamic = false;
-  /** @type {boolean} */ isWildcard = false;
   /** @type {boolean} */ isTransient = false;
   /** @type {(EagerRoute<T> | LazyRoute<T>)[]} */ children = [];
   /** @type {Metadata | null} */ metadata = {};
@@ -236,7 +234,6 @@ export class MatchedRoute {
   /** @type {string | null} */ redirect;
   /** @type {string | null} */ title;
   /** @type {T | null} */ component;
-  /** @type {boolean} */ isDynamic;
   /** @type {boolean} */ isTransient;
   /** @type {MatchedRoute<T> | null} */ child;
   /** @type {string | null} */ transitionType;
@@ -249,7 +246,6 @@ export class MatchedRoute {
     this.path = route.path || '/';
     this.name = route.name;
     this.component = route.component;
-    this.isDynamic = route.isDynamic;
     this.redirect = route.redirect;
     this.isTransient = route.isTransient;
     this.child = null;
@@ -624,8 +620,6 @@ function createTransientTree(pathSegments, parentPathSegments, lazySubtree) {
   root = new EagerRoute(buildingPath);
   root.isTransient = pathSegments.length > 1;
   if (root.isTransient) transientBase.set(root, parentPathSegments.length);
-  root.isDynamic = pathSegments[0]?.startsWith(':');
-  root.isWildcard = pathSegments[0]?.startsWith('*');
 
   let current = root;
   let idx = 1;
@@ -640,8 +634,6 @@ function createTransientTree(pathSegments, parentPathSegments, lazySubtree) {
       current = new LazyRoute(buildingPath, lazySubtree);
     } else {
       current = new EagerRoute(buildingPath);
-      current.isDynamic = segment.startsWith(':');
-      current.isWildcard = segment.startsWith('*');
       current.isTransient = idx !== pathSegments.length - 1;
       if (current.isTransient) {
         transientBase.set(current, parentPathSegments.length);
@@ -667,8 +659,9 @@ RouteTree.fromRouteRecords = (routeRecords, parent = null) => {
   const parentPathSegments = parent?.path.split('/').filter(Boolean) || [];
 
   if (parent?.isTransient) {
-    parentPathSegments.length =
-      transientBase.get(parent) ?? parentPathSegments.length - 1;
+    parentPathSegments.length = /** @type {number} */ (
+      transientBase.get(parent)
+    );
   }
 
   for (const routeRecord of routeRecords) {

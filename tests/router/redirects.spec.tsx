@@ -325,4 +325,16 @@ describe('Router Redirects', () => {
     await router.navigate('/users/42');
     expect(router.getCurrentRoute().get().fullPath).toBe('/people/42');
   });
+
+  it('ignores a middleware redirect to another spelling of the same path', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'about', path: '/about', component: () => 'About' },
+      ]),
+      middlewares: [defineRouterMiddleware(() => redirect('/about.html?'))],
+    });
+
+    await router.navigate('/about');
+    expect(router.getCurrentRoute().get().fullPath).toBe('/about');
+  });
 });

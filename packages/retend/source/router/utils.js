@@ -6,8 +6,8 @@
  * A `*` segment becomes the segment at the same place in the requested path,
  * and a `*` that ends the pattern takes the rest of the requested path.
  *
- * With `includeHashAndSearch`, the match's query and hash are added. A query
- * or hash in the pattern itself (a redirect to `/new?tab=1`, say) is kept:
+ * With `includeHashAndSearch`, the match's query and hash are added, and the
+ * result is in the form `canonicalizePath` gives. A query or hash in the pattern itself (a redirect to `/new?tab=1`, say) is kept:
  * its parameters replace those of the same name in the match's query, and its
  * hash is used instead of the match's.
  *
@@ -17,9 +17,9 @@
  */
 export function constructURL(path, matchResult, includeHashAndSearch = true) {
   const { pathname, search, hash } = splitPath(path);
-  const requestedSegments = decodeSegments(
-    splitPath(matchResult.path ?? '').pathname
-  );
+  const requestedSegments = splitPath(matchResult.path)
+    .pathname.split('/')
+    .filter(Boolean);
 
   // Empty pieces (from a leading or trailing `/`) are kept as they are, so the
   // slashes of the pattern are kept too; `index` counts only real segments,
@@ -56,9 +56,11 @@ export function constructURL(path, matchResult, includeHashAndSearch = true) {
   const queryString = query.toString();
   const finalHash = hash || matchResult.hash;
 
-  return `${finalPath}${queryString ? `?${queryString}` : ''}${
-    finalHash ? `#${finalHash}` : ''
-  }`;
+  return canonicalizePath(
+    `${finalPath}${queryString ? `?${queryString}` : ''}${
+      finalHash ? `#${finalHash}` : ''
+    }`
+  );
 }
 
 /**
@@ -68,7 +70,7 @@ export function constructURL(path, matchResult, includeHashAndSearch = true) {
  *
  * @param {string} path
  */
-function splitPath(path) {
+export function splitPath(path) {
   const hashIndex = path.indexOf('#');
   const hash = hashIndex === -1 ? '' : path.slice(hashIndex + 1);
   const beforeHash = hashIndex === -1 ? path : path.slice(0, hashIndex);
@@ -80,11 +82,19 @@ function splitPath(path) {
 }
 
 /**
- * Splits a pathname into its segments, each decoded when it can be.
- * @param {string} pathname
+ * Writes a path the way the browser reports it once it is in the address bar:
+ * percent-encoded, without an empty query or hash. The router keeps and
+ * compares full paths in this form only. A `.html` extension is dropped.
+ *
+ * @param {string} path
  */
-function decodeSegments(pathname) {
-  return pathname.split('/').filter(Boolean).map(safeDecode);
+export function canonicalizePath(path) {
+  // Anything else is not a path on this site; matching it reports the error.
+  if (!path.startsWith('/')) return path;
+  const url = new URL(`http://localhost${path}`);
+  const pathname = url.pathname.replace(/\.html$/, '');
+  const search = url.searchParams.toString();
+  return `${pathname}${search ? `?${search}` : ''}${url.hash}`;
 }
 
 /**

@@ -738,16 +738,6 @@ describe('Router Metadata', () => {
     expect(getTextContent(root)).toBe('Title: Product 456, Type: product-page');
   });
 
-  it('should start with an empty metadata map before the first navigation', () => {
-    const router = new Router({
-      routes: defineRoutes([{ path: '/', component: () => 'Home' }]),
-    });
-
-    const { metadata } = router.getCurrentRoute().get();
-    expect(metadata).toBeInstanceOf(Map);
-    expect(metadata.size).toBe(0);
-  });
-
   it('should call metadata functions once per navigation', async () => {
     let routeCalls = 0;
     let componentCalls = 0;

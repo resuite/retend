@@ -95,4 +95,40 @@ describe('Overlapping navigations', () => {
     expect(router.getCurrentRoute().get().fullPath).toBe('/slow');
     expect(middlewareCalls).toBe(1);
   });
+
+  it('does not wait for itself when a middleware navigates to the page being loaded', async () => {
+    let navigated = false;
+    const router: Router = new Router({
+      routes: defineRoutes([
+        { name: 'page', path: '/page', component: () => 'Page' },
+      ]),
+      middlewares: [
+        defineRouterMiddleware(async () => {
+          if (navigated) return;
+          navigated = true;
+          await router.navigate('/page');
+        }),
+      ],
+    });
+
+    await router.navigate('/page');
+    expect(router.getCurrentRoute().get().fullPath).toBe('/page');
+    expect(router.isNavigating).toBe(false);
+  });
+
+  it('can load a path again after a routechange listener left it for another', async () => {
+    const router = createRouter('/slow');
+    let left = false;
+    router.addEventListener('routechange', () => {
+      if (left) return;
+      left = true;
+      void router.navigate('/slow');
+    });
+
+    await router.navigate('/home');
+    // /slow is still loading; asking for /home again takes over from it.
+    await router.navigate('/home');
+    await timeout(80);
+    expect(router.getCurrentRoute().get().fullPath).toBe('/home');
+  });
 });

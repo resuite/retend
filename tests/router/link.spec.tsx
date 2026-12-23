@@ -22,6 +22,7 @@ const setup = async (links: () => JSX.Template, startAt: string) => {
       { name: 'docs', path: '/docs', component: links },
       { name: 'docs-page', path: '/docs/:page', component: links },
       { name: 'docs-old', path: '/docs-old', component: links },
+      { name: 'any', path: '/:folder/:page', component: links },
     ]),
   });
   window.document.body.append(createRouterRoot(router));
@@ -190,5 +191,39 @@ describe('Link', () => {
 
     await router.navigate('/docs-old');
     expect(isActive('Docs')).toBe(false);
+  });
+
+  it('is active only while the page has the query and hash it names', async () => {
+    const { router, findLink } = await setup(
+      () => (
+        <>
+          <Link href="/docs">All</Link>
+          <Link href="/docs?tab=1">One</Link>
+          <Link href="?tab=2">Two</Link>
+          <Link href="#part">Part</Link>
+        </>
+      ),
+      '/docs?tab=1&sort=name'
+    );
+    const active = () =>
+      ['All', 'One', 'Two', 'Part'].filter((text) =>
+        findLink(text).hasAttribute('active')
+      );
+
+    expect(active()).toEqual(['All', 'One']);
+    await router.navigate('/docs?tab=2#part');
+    expect(active()).toEqual(['All', 'Two', 'Part']);
+  });
+
+  it('keeps the escapes of the current path in a relative link', async () => {
+    const { router, click } = await setup(
+      () => <Link href="next">Next</Link>,
+      '/docs'
+    );
+    const navigate = vi.spyOn(router, 'navigate');
+    await router.navigate('/50%25/page');
+    navigate.mockClear();
+    await click('Next');
+    expect(navigate.mock.calls[0]?.[0]).toBe('/50%25/next');
   });
 });
