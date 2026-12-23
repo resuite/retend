@@ -41,12 +41,15 @@ started, and if so stops before changing the route, history or URL.
 progress. A sync to the page the router is already on cancels a navigation
 in flight, because the browser says that is where the user is.
 
-- Trade-off: after `router.back()` (or a stack-mode cut), the browser's own
-  `popstate` echo arrives as a sync to the current page. A navigation that
-  starts in that short gap is dropped.
+- After `router.back()` (or a stack-mode cut), the browser goes back a moment
+  later and reports it with a `popstate`. `attachRouter` knows it asked for
+  that move, so it does not sync to it, and holds history changes made in the
+  meantime until it lands. A navigation started in that gap is kept.
 - A request for the page the newest navigation is already loading waits for
   it instead of starting over. `DOMContentLoaded` and `load` both sync, and
-  a double click on a link no longer loads twice.
+  a double click on a link no longer loads twice. The exception is while that
+  navigation's middlewares run: one of them may be asking, and would wait for
+  itself, so the request starts over.
 - Commit: `ee0da538` (ROUTER-05).
 
 ### How a sync is recorded in the router's history
@@ -73,11 +76,10 @@ already shows the redirecting URL.
 ### Redirects are counted across a whole navigation
 
 Route redirects and middleware redirects share one count per navigation,
-and both stop at `maxRedirects`. The count starts over only for a
-navigation that is not itself a redirect. A redirect tells the navigation
-it starts to keep counting through a private flag, so `navigate()`'s public
-options are unchanged. A middleware redirect to the same path is ignored
-before the limit is checked.
+and both stop at `maxRedirects`. The count belongs to the navigation, and a
+redirect passes it on to the one it starts, so overlapping navigations do not
+affect each other's. A middleware redirect to the same path, however it is
+written (`/about.html`), is ignored before the limit is checked.
 
 - Commits: `e340ee69` (ROUTER-06), `47894687` (ROUTER-16).
 
@@ -99,6 +101,12 @@ Static route segments also match the decoded requested segment, so
 `/café` and `/caf%C3%A9` both reach a route written as `/café`.
 Parameter values stay percent-encoded, as before, so apps receive the same
 values they always did.
+
+Full paths (`fullPath`, the router's history, what middlewares and events
+get) are always in the form the browser reports: percent-encoded, so
+`/café` is `/caf%C3%A9`. The router compares them with the browser's URL, and
+two spellings of one page would count as two pages. `path` keeps the route's
+own spelling.
 
 - Commit: `24afadf0` (ROUTER-12).
 
@@ -122,6 +130,9 @@ the same path swaps it.
   current page, the way the browser resolves the anchor.
 - `active` compares whole path segments: `/docs` is active on `/docs` and
   `/docs/api`, not on `/docs-old`. `/` is active only on `/`.
+- A link that names a query or hash (`/docs?tab=1`) is active only on that
+  page, while the page has the parameters and hash the link names. Other
+  parameters of the page do not matter.
 - Commit: `e6f875ab` (ROUTER-14).
 
 ### View transitions
@@ -146,6 +157,32 @@ parents.
 
 - `replace()` in stack mode swaps the current page without looking further
   down the stack, so the same page can appear twice.
+
+## Control flow
+
+### Reactive `Switch` cases take no arguments
+
+A case of a reactive `Switch` used to receive the value, while a static one
+did not. Neither does now, as the types always said: the case already knows
+its value. The default case and the cases of `Switch.OnProperty` still
+receive it. An untyped case that read the argument has to use the cell.
+
+- Commit: `5554c4fe`.
+
+### Promises in cells
+
+Wherever a cell's promise is rendered (text, `If`, `Switch`, `For`,
+attributes, classes, styles, raw HTML, `FluidList`), one that settles after a
+newer value is dropped. They share one helper, `latestOnly`, exported from
+`retend` for the other Retend packages.
+
+### Hot updates link scopes by export name first
+
+A scope that a hot-updated module exports is a new version of the one it
+replaces, and the nearest provider of either supplies the value. A scope found
+again only by where it was defined may instead come from code that creates
+scopes dynamically, and nothing tells the two apart. Its links are followed
+only when a consumer would otherwise find no provider.
 
 ## Web renderer
 
@@ -202,8 +239,10 @@ attribute. Other camelCase props are still hyphenated, as SVG needs
 When a reactive `value` or `checked` changes, the element's property is set,
 so the field shows it even after the user has typed or clicked. What the user
 types stays until the value changes again. The attribute is still written,
-for server output. A `<select>` applies its value again once its options are
-added; `<textarea value>` works the same way.
+for server output. `<textarea value>` works the same way. A `<select>` whose
+options do not have the value yet takes it once one does; after that, what the
+user picks stays when the options change. Only fields work this way: on
+`<progress>`, `<li>`, checkboxes and buttons, `value` is just the attribute.
 
 - Not chosen: fully controlled fields that put back the bound value on every
   keystroke.
@@ -249,7 +288,9 @@ browser applies. Names such as `xlink:href` and `data-*` still work.
 
 `</script` and `</style` inside `<script>` and `<style>` text are written as
 `<\/script` and `<\/style`. JavaScript, JSON and CSS read these the same
-way, so the content keeps working.
+way, so the content keeps working. A `<script` tag in the text is written as
+`\u003Cscript`: after a `<!--` it would keep the real end tag from closing the
+element.
 
 - Commit: `d15f699f`.
 
@@ -276,8 +317,8 @@ put `.html` before the query (`/about.html?tab=1`) and leave `/` as it is.
 
 When two paths produce a file of the same name, it is emitted once. If one
 of them is a real page and the other only redirects, the real page is kept.
-Which pages are redirect pages is kept in a private module
-(`redirect-pages.js`), not as a field on the exported `HtmlOutputArtifact`.
+Redirect pages are a subclass of `HtmlOutputArtifact`, `RedirectPageArtifact`,
+marked internal.
 
 - Global context and the build environment are restored and closed whether
   the build succeeds or fails (SERVER-08).
