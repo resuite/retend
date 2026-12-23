@@ -1,14 +1,20 @@
 /// <reference types="vite/client" />
 /** @import { SourceCell, ForOptions } from 'retend' */
 /** @import { JSX } from 'retend/jsx-runtime' */
+/** @import { DOMRenderer } from 'retend-web' */
 
-import { AsyncCell, Cell, For, getActiveRenderer, useAwait } from 'retend';
+import {
+  AsyncCell,
+  Cell,
+  For,
+  getActiveRenderer,
+  latestOnly,
+  useAwait,
+} from 'retend';
+import { writeStaticStyle } from 'retend-web/dom-ops';
 
 import { useDerivedValue } from '../hooks/use-derived-value.js';
 
-const FLUID_LIST_STYLES_ID = 'retend-fluid-list-styles';
-/** Documents that already have the list styles. */
-const documentsWithStyles = new WeakSet();
 const FLUID_LIST_STYLES = `
 .retendFluidList {
   --factor: calc(100% + var(--gap));
@@ -194,20 +200,8 @@ export function FluidList(props) {
   // is not required. The styles are added in the render path of the component (as opposed
   // to in the onConnected callback of the observer) so that they can be inlined in the HTML
   // during SSR.
-  // Each document gets them once: on the server every page is a new
-  // document, and a hydrated page already has the server's copy.
-  /** @type {{ host: Window }} */
-  const renderer = getActiveRenderer();
-  const document = renderer.host.document;
-  if (!documentsWithStyles.has(document)) {
-    documentsWithStyles.add(document);
-    if (!document.head.querySelector(`#${FLUID_LIST_STYLES_ID}`)) {
-      const fluidStyles = document.createElement('style');
-      fluidStyles.setAttribute('id', FLUID_LIST_STYLES_ID);
-      fluidStyles.innerHTML = FLUID_LIST_STYLES;
-      document.head.append(fluidStyles);
-    }
-  }
+  const renderer = /** @type {DOMRenderer} */ (getActiveRenderer());
+  writeStaticStyle('retend-fluid-list-styles', FLUID_LIST_STYLES, renderer);
   const {
     ref = Cell.source(null),
     items: itemsProp,
@@ -552,16 +546,10 @@ function useResolvedList(list) {
   useAwait()?.waitUntil(list);
   /** @type {SourceCell<T[]>} */
   const resolved = Cell.source(/** @type {T[]} */ ([]));
-  let version = 0;
-  /** @param {T[] | Promise<T[]>} value */
-  const follow = (value) => {
-    const current = ++version;
-    Promise.resolve(value).then((next) => {
-      if (current === version) resolved.set(next ?? []);
-    });
-  };
+  /** @type {(value: T[] | Promise<T[]>) => void} */
+  const follow = latestOnly((/** @type {T[]} */ next) => resolved.set(next));
   list.listen(follow);
-  follow(/** @type {Promise<T[]>} */ (list.get()));
+  follow(list.get());
   return resolved;
 }
 

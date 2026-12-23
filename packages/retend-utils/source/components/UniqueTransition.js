@@ -80,7 +80,6 @@ function parseTransitionDuration(transitionDuration, element) {
     duration = durationRaw.endsWith('ms')
       ? Number(durationRaw.slice(0, -2))
       : Number(durationRaw.slice(0, -1)) * 1000;
-    if (Number.isNaN(duration)) duration = 0;
 
     if (previousValue) {
       element.style.setProperty(property, previousValue, previousPriority);

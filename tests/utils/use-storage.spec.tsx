@@ -239,6 +239,26 @@ describe('useStorage', () => {
         getter.mockRestore();
       }
     });
+
+    it('saves a correction made to a value from another tab', async () => {
+      const size = useLocalStorage('size', 5);
+      size.listen((value) => {
+        if (value > 10) size.set(10);
+      });
+      await runPendingSetupEffects();
+
+      window.localStorage.setItem('size', '99');
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'size',
+          newValue: '99',
+          storageArea: window.localStorage,
+        })
+      );
+
+      expect(size.get()).toBe(10);
+      expect(window.localStorage.getItem('size')).toBe('10');
+    });
   });
 
   describe('VDom', () => {

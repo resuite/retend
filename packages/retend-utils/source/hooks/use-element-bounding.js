@@ -108,13 +108,8 @@ export function useElementBounding(elementRef, options = {}) {
 
   const recalculate = () => {
     frame = undefined;
-    const element = elementRef.get();
-
-    if (!element) {
-      if (reset) resetValues();
-      return;
-    }
-
+    // Only runs while the element is connected: see the cleanup below.
+    const element = /** @type {HTMLElement} */ (elementRef.get());
     const rect = ignoreTransforms
       ? getBoundingClientRectWithoutTransforms(element)
       : element.getBoundingClientRect();
