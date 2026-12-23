@@ -950,6 +950,7 @@ impl RuntimeStateRegistry {
         let mut state = self.0.borrow_mut();
         state.focus.clear();
         state.text_control.clear();
+        state.text_selection = None;
         state.scroll.clear();
         state.pending.clear();
         state.frame = FrameLayout::default();
@@ -1745,5 +1746,18 @@ mod frame_tests {
         .unwrap();
         assert!(!runtime.needs_preparation(&tree, first));
         assert!(runtime.needs_preparation(&tree, second));
+    }
+
+    #[test]
+    fn clearing_the_runtime_state_drops_the_text_selection() {
+        let runtime = RuntimeStateRegistry::default();
+        runtime.start_text_selection(2, "hello".into(), 0);
+        runtime.update_text_selection(2, 5);
+        assert!(runtime.text_selection(2).is_some());
+
+        runtime.clear();
+
+        assert!(runtime.text_selection(2).is_none());
+        assert_eq!(runtime.selected_plain_text(), None);
     }
 }
