@@ -148,11 +148,11 @@ export async function startProductionApp<Context extends object>(
     return shutdownPromise;
   };
 
-  const closeWindow = (window: RuntimeGpuiWindow): void => {
+  const closeWindow = (window: RuntimeGpuiWindow, exitCode = 0): void => {
     if (!windows.delete(window)) return;
     window.dispose();
     window.renderer.dispose();
-    if (windows.size === 0 && !shutdownPromise) void shutdown();
+    if (windows.size === 0 && !shutdownPromise) void shutdown(exitCode);
   };
 
   function openWindow(options: GpuiWindowOptions): Promise<GpuiWindowHandle> {
@@ -161,7 +161,14 @@ export async function startProductionApp<Context extends object>(
       title: options.title ?? definition.appName,
       initialPath: options.initialPath ?? '/',
     });
-    return mountWindow(window).then(() => window.handle);
+    return mountWindow(window).then(
+      () => window.handle,
+      (error: unknown) => {
+        // A window that failed to render is not left open.
+        closeWindow(window, 1);
+        throw error;
+      }
+    );
   }
 
   const createWindow = (
@@ -213,5 +220,13 @@ export async function startProductionApp<Context extends object>(
   process.once('SIGTERM', () => void shutdown());
 
   const initialWindow = createWindow(definition.options);
-  await mountWindow(initialWindow);
+  try {
+    await mountWindow(initialWindow);
+  } catch (error) {
+    // Without its first window the app has nothing to show: close it and
+    // shut down, so the application's cleanup still runs.
+    console.error('[retend-gpui] the first window failed to render:', error);
+    closeWindow(initialWindow, 1);
+    await shutdownPromise;
+  }
 }
