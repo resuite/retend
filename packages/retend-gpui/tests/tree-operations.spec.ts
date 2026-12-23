@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   appendNodes,
@@ -104,5 +104,30 @@ describe('content given more than once', () => {
     appendNodes(parent, [a, b, a]);
 
     expect(parent.children).toEqual([b, a]);
+  });
+});
+
+describe('removed nodes', () => {
+  it('cleans up removed nodes after the window has closed', () => {
+    vi.useFakeTimers();
+    try {
+      const renderer = createRenderer();
+      const parent = renderer.createContainer('div');
+      const group = renderer.createGroup();
+      const range = createRange(group);
+      const child = renderer.createContainer('div');
+      appendNodes(parent, group);
+      renderer.render(() => parent);
+      writeRange(range, [child]);
+      renderer.flush();
+
+      // Removed nodes are destroyed on a later turn; the window closes first.
+      writeRange(range, []);
+      renderer.host.close();
+
+      expect(() => vi.runAllTimers()).not.toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

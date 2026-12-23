@@ -980,7 +980,9 @@ export class RetendGpuiRenderer implements Renderer<GpuiRenderingTypes> {
         this.#markDestroyedSubtree(node);
         settle = true;
       }
-      if (settle) this.host.settle();
+      // A cleanup can close the window in the meantime; then there is no
+      // native tree left to settle.
+      if (settle && this.host.isInitialized) this.host.settle();
     }, 0);
   }
 
