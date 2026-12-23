@@ -289,8 +289,8 @@ importers:
   packages/retend:
     dependencies:
       '@adbl/cells':
-        specifier: https://pkg.pr.new/adebola-io/cells/@adbl/cells@0901240
-        version: https://pkg.pr.new/adebola-io/cells/@adbl/cells@0901240
+        specifier: ^0.0.29
+        version: 0.0.29
       csstype:
         specifier: ^3.2.3
         version: 3.2.3
@@ -480,9 +480,8 @@ importers:
 
 packages:
 
-  '@adbl/cells@https://pkg.pr.new/adebola-io/cells/@adbl/cells@0901240':
-    resolution: {tarball: https://pkg.pr.new/adebola-io/cells/@adbl/cells@0901240}
-    version: 0.0.28
+  '@adbl/cells@0.0.29':
+    resolution: {integrity: sha512-WGjQx0kilT9xINP5es+bnuWoeMwl+HylVSGD7u8k+ZPI9aXPWJ1sRNtZ6DAgyqvd6hMFOLqjOa4DWs7wCXCeoQ==}
 
   '@babel/code-frame@7.29.0':
     resolution: {integrity: sha512-9NhCeYjq9+3uxgdtp20LSiJXJvN0FeCtNGpJxuMFZ1Kv3cWUNb6DOhJwUvcVCzKGR66cw4njwM6hrJLqgOwbcw==}
@@ -5379,7 +5378,7 @@ packages:
 
 snapshots:
 
-  '@adbl/cells@https://pkg.pr.new/adebola-io/cells/@adbl/cells@0901240': {}
+  '@adbl/cells@0.0.29': {}
 
   '@babel/code-frame@7.29.0':
     dependencies:
