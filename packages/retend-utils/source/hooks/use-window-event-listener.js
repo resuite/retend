@@ -26,9 +26,10 @@ export const useWindowEventListener = (eventName, eventCallback, options) => {
 
   const { host: window } = renderer;
 
-  window.addEventListener(eventName, eventCallback, options);
-
+  // Added at setup, so a component dropped before it is set up leaves no
+  // listener behind.
   onSetup(() => {
+    window.addEventListener(eventName, eventCallback, options);
     return () => {
       window.removeEventListener(eventName, eventCallback, options);
     };

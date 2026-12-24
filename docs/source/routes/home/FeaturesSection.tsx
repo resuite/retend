@@ -35,8 +35,8 @@ export function FeaturesSection() {
         <StepList
           steps={features}
           selected={selected}
-          onSelect={(value) => selected.set(value)}
           label="Features"
+          onSelect={(value) => selected.set(value)}
         />
 
         <div aria-live="polite">{Switch(selected, featureCases)}</div>

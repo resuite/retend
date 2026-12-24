@@ -5,6 +5,73 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { browserSetup, render } from './setup.tsx';
 
+describe('Event Modifiers with reactive handlers', () => {
+  browserSetup();
+
+  it('should replace and remove a reactive handler that has a modifier', () => {
+    let firstCalls = 0;
+    let secondCalls = 0;
+    const handler = Cell.source<(() => void) | null>(() => {
+      firstCalls++;
+    });
+    const button = render(
+      <button type="button" onClick--prevent={handler}>
+        Click
+      </button>
+    ) as HTMLButtonElement;
+
+    handler.set(() => {
+      secondCalls++;
+    });
+    button.click();
+    expect(firstCalls).toBe(0);
+    expect(secondCalls).toBe(1);
+
+    handler.set(null);
+    button.click();
+    expect(secondCalls).toBe(1);
+  });
+
+  it('should remove a --stop handler after it has run', () => {
+    let calls = 0;
+    const handler = Cell.source<(() => void) | null>(() => {
+      calls++;
+    });
+    const button = render(
+      <button type="button" onClick--stop={handler}>
+        Click
+      </button>
+    ) as HTMLButtonElement;
+
+    button.click();
+    expect(calls).toBe(1);
+
+    handler.set(null);
+    button.click();
+    expect(calls).toBe(1);
+  });
+
+  it('should replace a --passive handler', () => {
+    let firstCalls = 0;
+    let secondCalls = 0;
+    const handler = Cell.source<(() => void) | null>(() => {
+      firstCalls++;
+    });
+    const button = render(
+      <button type="button" onClick--passive={handler}>
+        Click
+      </button>
+    ) as HTMLButtonElement;
+
+    handler.set(() => {
+      secondCalls++;
+    });
+    button.click();
+    expect(firstCalls).toBe(0);
+    expect(secondCalls).toBe(1);
+  });
+});
+
 describe('Event Modifiers', () => {
   // Only run in browser since VDom doesn't support events
 

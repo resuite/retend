@@ -1,7 +1,5 @@
 import { __HMR_RUNTIME } from 'retend';
 
-import { ShadowRootFragment } from '../dom-ops.js';
-
 /** @import { __HMR_UpdatableFn } from 'retend'; */
 /** @import { JSX } from 'retend/jsx-runtime'; */
 /** @import { DOMRenderer } from '../dom-renderer.js'; */
@@ -11,15 +9,6 @@ import { ShadowRootFragment } from '../dom-ops.js';
 const options = {
   // A module that no longer exports anything cannot be patched in place.
   onEmptyModule: () => globalThis.window?.location?.reload?.(),
-};
-
-const boundaryHooks = {
-  // A shadow root is attached to the element it is appended to, so it has to
-  // reach that element itself. Written into a comment range, it would be
-  // inserted as text instead.
-  /** @param {unknown[]} nodes */
-  canWrite: (nodes) =>
-    !nodes.some((node) => node instanceof ShadowRootFragment),
 };
 
 /**
@@ -32,7 +21,7 @@ const boundaryHooks = {
  * @param {ModuleNamespace} oldModule - The previous module exports.
  */
 export async function hotReloadModule(newModule, oldModule) {
-  __HMR_RUNTIME.applyHotUpdate([[newModule, oldModule]], options);
+  __HMR_RUNTIME.applyHotUpdate([[newModule, oldModule, options]]);
 }
 
 /**
@@ -50,23 +39,14 @@ export function queueHotReload(newModule, oldModule) {
 
 /**
  * Renders a component inside a comment-delimited range that hot updates can
- * replace in place. A component whose output includes a `ShadowRoot` is
- * returned as it is instead, and is not updated in place.
+ * replace in place.
  *
  * @param {__HMR_UpdatableFn} tagname
  * @param {any[]} props
  * @param {JSX.JSXDevFileData | undefined} _fileData
  * @param {DOMRenderer} renderer
- * @returns {Node | Node[]}
+ * @returns {DocumentFragment}
  */
 export function withHMRBoundaries(tagname, props, _fileData, renderer) {
-  const output = __HMR_RUNTIME.renderHMRBoundary(
-    tagname,
-    props,
-    renderer,
-    boundaryHooks
-  );
-  // Output returned as it is takes the same shape it has outside development.
-  if (Array.isArray(output) && output.length === 1) return output[0];
-  return output;
+  return __HMR_RUNTIME.renderHMRBoundary(tagname, props, renderer);
 }

@@ -2033,6 +2033,13 @@ declare module 'retend/jsx-runtime' {
        * Specifies the number of visible options in a drop-down list.
        */
       size?: number;
+
+      /**
+       * The value of the selected option. Setting it selects the option with
+       * that value, including options added after it is set; a cell keeps
+       * the selection in step as it changes.
+       */
+      value?: string;
     }
 
     interface JsxSlotElement extends JsxHtmlElement<HTMLSlotElement> {
@@ -2182,6 +2189,12 @@ declare module 'retend/jsx-runtime' {
        * Specifies how the text in a text area is to be wrapped when submitted in a form.
        */
       wrap?: string;
+
+      /**
+       * The text in the text area. A cell keeps the text in step as it
+       * changes; what the user types stays until it changes again.
+       */
+      value?: string;
     }
 
     interface JsxTimeElement extends JsxHtmlElement<HTMLTimeElement> {

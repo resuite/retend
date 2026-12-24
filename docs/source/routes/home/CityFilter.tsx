@@ -38,7 +38,7 @@ export function CityFilter(props: CityFilterProps) {
       ]}
     >
       <div class="flex items-center gap-2 p-3">
-        <label class="sr-only" for="home-city-search">
+        <label for="home-city-search" class="sr-only">
           Search cities or countries
         </label>
         <input
@@ -46,21 +46,21 @@ export function CityFilter(props: CityFilterProps) {
           type="search"
           placeholder="Search cities or countries"
           spellcheck={false}
-          onInput={handleInput}
           class="border-line bg-paper text-small text-ink placeholder:text-ink-faint focus-visible:border-accent focus-visible:outline-accent/25 h-10 min-w-0 flex-1 rounded-lg border px-3 focus-visible:outline-2"
+          onInput={handleInput}
         />
         <Button
-          onClick={toggleOrder}
           aria-label="Change sort order"
           class="border-line text-small text-ink hover:bg-sunken focus-visible:outline-accent h-10 shrink-0 rounded-lg border px-3 focus-visible:outline-2"
+          onClick={toggleOrder}
         >
           {orderLabel}
         </Button>
       </div>
 
       <p
-        class="border-line text-caption text-ink-faint border-y px-4 py-2"
         aria-live="polite"
+        class="border-line text-caption text-ink-faint border-y px-4 py-2"
       >
         <span class="text-ink tabular-nums">{count}</span> of {CITIES.length}{' '}
         cities

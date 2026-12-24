@@ -14,9 +14,9 @@ export function ThemeToggle() {
   return (
     <Toggle
       value={isDark}
-      onChange={toggleTheme}
       label="Dark mode"
       class="theme-switch"
+      onChange={toggleTheme}
     />
   );
 }

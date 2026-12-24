@@ -123,8 +123,8 @@ export function WriteSection() {
         <StepList
           steps={points}
           selected={point}
-          onSelect={(value) => point.set(value)}
           label="What to notice"
+          onSelect={(value) => point.set(value)}
         />
 
         <div>
@@ -136,13 +136,13 @@ export function WriteSection() {
               code={taskCode}
               filename="TaskList.tsx"
               highlight={highlight}
-              class="md:h-[calc(100%+2rem)]"
               overlay={<CodeNote point={point} />}
+              class="md:h-[calc(100%+2rem)]"
             />
           </PaintingPanel>
 
           <div class="mt-6 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-            <div class="max-w-xl" aria-live="polite">
+            <div aria-live="polite" class="max-w-xl">
               <h3 class="text-ink text-[1.1875rem] tracking-[-0.01em]">
                 {title}
               </h3>

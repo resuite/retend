@@ -20,7 +20,7 @@ export function FeaturePanel(props: FeatureProps) {
         filename={feature.filename}
         class="w-full"
       />
-      <ul class="flex flex-wrap justify-center gap-2" aria-label="Covers">
+      <ul aria-label="Covers" class="flex flex-wrap justify-center gap-2">
         {For(feature.tags, (tag) => (
           <li class="text-caption rounded-full border border-white/60 bg-white/70 px-3 py-1 text-[#1c1917] backdrop-blur-md dark:border-white/10 dark:bg-[#1c1917]/85 dark:text-white">
             {tag}

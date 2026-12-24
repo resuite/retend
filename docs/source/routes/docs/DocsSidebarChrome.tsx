@@ -17,12 +17,12 @@ export function MobileMenuButton(props: MobileMenuButtonProps) {
   return (
     <button
       type="button"
-      onClick={toggle}
       class={[
         'mb-6 w-fit lg:hidden',
         'bg-surface text-fg sticky top-[calc(var(--header-height)+var(--spacing)*6)] z-30 flex items-center gap-2 rounded-xl font-bold',
         'border-border border px-3 py-2 text-sm shadow-[-3px_3px_0_var(--color-card-shadow)] transition-all active:translate-y-0.5 active:shadow-[0px_0px_0_var(--color-card-shadow)] dark:shadow-[-5px_5px_0_var(--color-card-shadow)]',
       ]}
+      onClick={toggle}
     >
       <svg
         xmlns="http://www.w3.org/2000/svg"

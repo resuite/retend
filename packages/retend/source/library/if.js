@@ -6,6 +6,7 @@ import { useAwait } from './await.js';
 import { useFragmentCtx } from './fragment.js';
 import { getActiveRenderer } from './renderer.js';
 import { branchState, getState, withState } from './scope.js';
+import { latestOnly } from './utils.js';
 
 /**
  * @template T
@@ -77,6 +78,8 @@ export function If(value, fnOrObject, elseFn) {
         if (!value && 'false' in fnOrObject) {
           return renderer.handleComponent(fnOrObject.false, []);
         }
+        // A condition object may define only one branch.
+        return;
       }
 
       console.error(
@@ -136,11 +139,10 @@ export function If(value, fnOrObject, elseFn) {
       stateSnapshot.node.activate();
     };
 
+    const onValue = latestOnly(processValueChange);
+
     // It is important that the listener is registered first.
-    value.listen((nextValue) => {
-      if (nextValue instanceof Promise) nextValue.then(processValueChange);
-      else processValueChange(nextValue);
-    });
+    value.listen(onValue);
 
     const initialValue = value.get();
     const group = renderer.createGroup();
@@ -148,7 +150,10 @@ export function If(value, fnOrObject, elseFn) {
     stateSnapshot.data = { handle };
 
     if (initialValue instanceof Promise) {
-      initialValue.then(processValueChange);
+      onValue(initialValue);
+      // Nothing is rendered until the promise settles. Correlating the empty
+      // group keeps an enclosing fragment ref from exposing the group itself.
+      fragmentCtx?.correlate(group, [], handle);
       return group;
     }
 

@@ -30,15 +30,15 @@ export function MDXCodeBlock(props: MDXCodeBlockProps) {
 
   return (
     <MDXCodeBlockContainer
-      class={['px-5 py-4 sm:p-5', className, containerClassName]}
       aria-label="Code sample"
+      class={['px-5 py-4 sm:p-5', className, containerClassName]}
       {...restContainerProps}
     >
       <div class="overflow-x-auto">
         <pre class="rt-code-block rt-code-pre">
           <code
-            class="rt-code-content"
             dangerouslySetInnerHTML={{ __html: html }}
+            class="rt-code-content"
           />
         </pre>
       </div>

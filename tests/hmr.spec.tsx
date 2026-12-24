@@ -15,6 +15,7 @@ import {
   onSetup,
   runPendingSetupEffects,
   useScopeContext,
+  __HMR_RUNTIME,
 } from 'retend';
 import { ShadowRoot } from 'retend-web';
 import {
@@ -50,6 +51,45 @@ const deferred = () => {
 };
 
 describe('retend-web component HMR boundaries', () => {
+  it('does not pass extra arguments to a component rendered without props', () => {
+    const { hmr, mount } = setupDom();
+    let received: unknown[] | null = null;
+    function Panel(...args: unknown[]) {
+      received = args;
+      return <div>panel</div>;
+    }
+
+    mount(() => hmr(Panel));
+    expect(received).toEqual([]);
+  });
+
+  it('applies each queued module update with the options it was queued with', async () => {
+    const { hmr, mount } = setupDom();
+    function Panel() {
+      return <div>panel</div>;
+    }
+    function Other() {
+      return <div>other</div>;
+    }
+    function NextOther() {
+      return <div>next</div>;
+    }
+    mount(() => hmr(Panel));
+
+    // Queued in one batch: the first without options, the second strict.
+    const first = __HMR_RUNTIME.queueHotReload({ Other: NextOther }, { Other });
+    const second = __HMR_RUNTIME.queueHotReload(
+      {},
+      { Panel },
+      { strict: true }
+    );
+
+    await expect(second).rejects.toThrow(
+      'Cannot hot-reload rendered export `Panel`'
+    );
+    await expect(first).rejects.toThrow();
+  });
+
   it('keeps the previous component alive after a failed HMR render', async () => {
     const renderer = getActiveRenderer() as DOMRenderer;
     const { document } = renderer.host;
@@ -242,7 +282,7 @@ describe('retend-web HMR and shadow roots', () => {
     expect(host.textContent).toBe('');
   });
 
-  it('leaves a shadow-root component as it is when it cannot be updated in place', async () => {
+  it('updates a shadow-root component in place', async () => {
     const { document, hmr, mount } = setupDom();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     function Panel() {
@@ -261,16 +301,18 @@ describe('retend-web HMR and shadow roots', () => {
     }
 
     mount(() => <div class="host">{hmr(Panel)}</div>);
+    const host = document.querySelector('.host')!;
+    const shadowRoot = host.shadowRoot;
     await hotReloadModule({ Panel: NextPanel }, { Panel });
 
-    const host = document.querySelector('.host')!;
-    expect(host.shadowRoot?.textContent).toBe('panel');
+    expect(host.shadowRoot).toBe(shadowRoot);
+    expect(host.shadowRoot?.textContent).toBe('next-panel');
     expect(host.textContent).toBe('');
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 
-  it('keeps the previous output when an update starts rendering a ShadowRoot', async () => {
+  it('updates a component in place when it starts rendering a ShadowRoot', async () => {
     const { document, hmr, mount } = setupDom();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     function Panel() {
@@ -288,9 +330,9 @@ describe('retend-web HMR and shadow roots', () => {
     await hotReloadModule({ Panel: NextPanel }, { Panel });
 
     const host = document.querySelector('.host')!;
-    expect(host.textContent).toBe('light');
-    expect(host.shadowRoot).toBeNull();
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toBe('');
+    expect(host.shadowRoot?.textContent).toBe('shadow');
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 
@@ -423,11 +465,14 @@ describe('retend-web HMR and scope definitions', () => {
   it('links a module-private scope recreated at the same definition', async () => {
     const { document, mount } = setupDom();
     // Stands in for a module evaluated again by a hot update: the same
-    // definition, run in a later tick.
+    // definition, run in a later tick, followed by the update being applied.
+    // (The same definition run again without an update is a dynamic
+    // createScope call, which stays a separate scope.)
     const definePrivateTheme = () => createScope<string>('PrivateTheme');
     const ThemeV1 = definePrivateTheme();
     await timeout();
     const ThemeV2 = definePrivateTheme();
+    await hotReloadModule({ version: 2 }, { version: 1 });
     function Consumer() {
       return <span>{useScopeContext(ThemeV2)}</span>;
     }
@@ -628,6 +673,8 @@ describe('retend-web HMR and async content', () => {
         <LeafBoundary />
       </Await>
     ));
+    // Setup effects run only under an activated root, as after renderToDOM.
+    await runPendingSetupEffects();
     await hotReloadModule({ Leaf: NextLeaf }, { Leaf });
     gate.resolve();
     await timeout();

@@ -382,6 +382,9 @@ export class GpuiHost extends EventTarget {
   }
 
   #handleNativeEvent(payload: NativeTransportPayload): void {
+    // Events can still be queued when the window closes; they belong to a
+    // window that is gone.
+    if (!this.#binding) return;
     if (payload.event) {
       this.#onNativeEvent?.(payload.event);
       return;

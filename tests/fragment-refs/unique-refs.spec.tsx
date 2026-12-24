@@ -1,7 +1,20 @@
-import { Cell, Fragment, If, createUnique, getActiveRenderer } from 'retend';
+import {
+  Await,
+  Cell,
+  Fragment,
+  If,
+  createUnique,
+  getActiveRenderer,
+} from 'retend';
 import { describe, expect, it } from 'vitest';
 
-import { browserSetup, textOf, vDomSetup, type NodeLike } from '../setup.tsx';
+import {
+  browserSetup,
+  textOf,
+  timeout,
+  vDomSetup,
+  type NodeLike,
+} from '../setup.tsx';
 
 const runTests = () => {
   it('should update the enclosing fragment ref when an If inside a Unique switches', () => {
@@ -331,6 +344,71 @@ const runTests = () => {
     count.set(3);
     expect(listenerCalls).toBe(1);
     expect(textOf(refSecond.get()![0] as NodeLike)).toBe('6');
+  });
+
+  it('should not expose the group of a Unique created inside a pending Await', async () => {
+    const renderer = getActiveRenderer();
+    const ref = Cell.source<HTMLElement[] | null>(null);
+    let resolve!: (value: string) => void;
+    const text = Cell.derivedAsync(
+      () =>
+        new Promise<string>((done) => {
+          resolve = done;
+        })
+    );
+    const Box = createUnique(() => <div>box</div>);
+
+    const App = () => (
+      <Await fallback={<span>loading</span>}>
+        <Fragment ref={ref}>
+          <Box />
+        </Fragment>
+        <span>{text}</span>
+      </Await>
+    );
+
+    renderer.render(<App />);
+    expect(ref.get()).toEqual([]);
+
+    resolve('done');
+    await timeout(10);
+    expect(ref.get()!.map((node) => textOf(node as NodeLike))).toEqual(['box']);
+  });
+
+  it('should not expose the group of a Unique moving into a pending Await', async () => {
+    const renderer = getActiveRenderer();
+    const ref = Cell.source<HTMLElement[] | null>(null);
+    let resolve!: (value: string) => void;
+    const text = Cell.derivedAsync(
+      () =>
+        new Promise<string>((done) => {
+          resolve = done;
+        })
+    );
+    const Box = createUnique(() => <div>box</div>);
+    const showSecond = Cell.source(false);
+
+    const App = () => (
+      <div>
+        <Box />
+        {If(showSecond, () => (
+          <Await fallback={<span>loading</span>}>
+            <Fragment ref={ref}>
+              <Box />
+            </Fragment>
+            <span>{text}</span>
+          </Await>
+        ))}
+      </div>
+    );
+
+    renderer.render(<App />);
+    showSecond.set(true);
+    expect(ref.get()).toEqual([]);
+
+    resolve('done');
+    await timeout(10);
+    expect(ref.get()!.map((node) => textOf(node as NodeLike))).toEqual(['box']);
   });
 };
 

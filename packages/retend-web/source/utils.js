@@ -1,21 +1,22 @@
 /** @import { JsxElement } from './dom-renderer.js'; */
-import { AsyncCell, Cell, useAwait } from 'retend';
+import { AsyncCell, Cell, latestOnly, useAwait } from 'retend';
 
 /** @import { DOMRenderer } from './dom-renderer.js'; */
 
 /** @typedef {Comment & { __commentRangeSymbol?: symbol }} ConnectedComment */
 
+/** @typedef {(this: Node, event: Event) => void} WrapperFn */
+
 /**
- * @typedef {((this: Node, event: Event) => void) & {
- *  __getInnerFunction?: () => (WrapperFn | (() => void) | undefined)
- *  }} WrapperFn
+ * A listener with modifiers, and the handler it was made from.
+ * @typedef {WrapperFn & { __getInnerFunction: () => unknown }} ModifiedListener
  */
 
 /**
  * @typedef HiddenElementProperties
  * @property {Map<string, (event: Event) => void>} __eventListenerList
  * List of event listeners set as attributes on the element.
- * @property {Map<string, WrapperFn>} __modifiedListenerList
+ * @property {Map<string, ModifiedListener>} __modifiedListenerList
  * List of cell callbacks sets on the element.
  * @property {boolean} __createdByJsx
  * Whether or not the element was created using JSX syntax.
@@ -179,6 +180,35 @@ export const camelCasedAttributes = new Set([
 ]);
 
 /**
+ * HTML props written in camel case whose attribute is the same name in lower
+ * case, not hyphenated (`readOnly` is `readonly`, not `read-only`).
+ */
+const lowerCasedHTMLAttributes = new Set([
+  'accessKey',
+  'allowFullScreen',
+  'charSet',
+  'colSpan',
+  'contextMenu',
+  'crossOrigin',
+  'dateTime',
+  'encType',
+  'hrefLang',
+  'isMap',
+  'itemProp',
+  'itemRef',
+  'itemScope',
+  'itemType',
+  'noValidate',
+  'radioGroup',
+  'readOnly',
+  'referrerPolicy',
+  'rowSpan',
+  'srcLang',
+  'srcSet',
+  'useMap',
+]);
+
+/**
  * @template T
  * @template [This=Node]
  * @template [R=void]
@@ -221,27 +251,17 @@ export function convertObjectToCssStylesheet(styles, useHost, element) {
       const styleKey = normalizeStyleKey(key);
       if (Cell.isCell(/** @type any */ (value)) && element) {
         if (value instanceof AsyncCell) useAwait()?.waitUntil(value);
-        /**
-         * @this HTMLElement
-         * @param {string | Promise<any>} newValue
-         */
-        function applyStyle(newValue) {
-          if (newValue instanceof Promise) {
-            newValue.then((resolvedValue) => {
-              applyStyle.bind(this)(resolvedValue);
-            });
-          } else if (!isSomewhatFalsy(newValue)) {
-            // optional because the style property does not exist in the vDOM.
-            this.style?.setProperty(styleKey, newValue);
-          } else this.style?.removeProperty(styleKey);
-        }
+        const applyStyle = latestOnly((newValue) => {
+          if (isSomewhatFalsy(newValue)) element.style.removeProperty(styleKey);
+          else element.style.setProperty(styleKey, newValue);
+        });
         addCellListener(element, value, applyStyle, false);
         const raw = value.peek();
         if (raw instanceof Promise) {
-          raw.then((resolvedValue) => applyStyle.bind(element)(resolvedValue));
-          const currentValue = element.style?.getPropertyValue(styleKey);
+          applyStyle(raw);
+          const currentValue = element.style.getPropertyValue(styleKey);
           return currentValue ? `${styleKey}: ${currentValue}` : '';
-        } else if (isSomewhatFalsy(value)) return '';
+        } else if (isSomewhatFalsy(raw)) return '';
         return `${styleKey}: ${raw}`;
       }
       if (isSomewhatFalsy(value)) return '';
@@ -294,6 +314,14 @@ export function isSomewhatFalsy(value) {
 export const listenerModifiers = ['self', 'prevent', 'once', 'passive', 'stop'];
 
 /**
+ * Splits a `class` attribute's text into class names.
+ * @param {string} text
+ */
+function toClassNames(text) {
+  return text.split(/\s+/).filter(Boolean);
+}
+
+/**
  * Normalizes a JSX class attribute value to a string.
  *
  * Handles various input types for class values, including strings, arrays, objects, and cells.
@@ -321,50 +349,23 @@ export function normalizeClassValue(val, element) {
 
   if (Cell.isCell(val) && element) {
     if (val instanceof AsyncCell) useAwait()?.waitUntil(val);
-    let currentClassToken = '';
-    /**
-     *
-     * @param {string | string[]} newValue
-     * @param {Element} element
-     */
-    const setClasses = (newValue, element) => {
-      const classes =
-        typeof newValue === 'string'
-          ? newValue.split(' ')
-          : (newValue?.flatMap(String.prototype.split) ?? []);
-      try {
-        if (currentClassToken) {
-          element.classList.remove(...currentClassToken.split(' '));
-        }
-        element.classList.add(...classes);
-      } catch {
-        //
-      }
-      currentClassToken = classes.join(' ');
-    };
-    /**
-     * @this Element
-     * @param {string | Promise<string | string[]> | string[]} newValue
-     */
-    function applyValue(newValue) {
-      if (newValue instanceof Promise) {
-        newValue.then((newValue) => setClasses(newValue, this));
-        return;
-      }
-      setClasses(newValue, this);
-    }
+    /** @type {string[]} */
+    let currentClasses = [];
+    const applyValue = latestOnly((newValue) => {
+      element.classList.remove(...currentClasses);
+      currentClasses = toClassNames(normalizeClassValue(newValue, element));
+      element.classList.add(...currentClasses);
+    });
 
     addCellListener(element, val, applyValue, false);
     const value = val.get();
     if (value instanceof Promise) {
-      value.then((resolvedValue) => {
-        const token = normalizeClassValue(resolvedValue, element);
-        applyValue.bind(element)(token);
-      });
+      applyValue(value);
       return '';
     }
-    currentClassToken = normalizeClassValue(value, element);
-    return currentClassToken;
+    const token = normalizeClassValue(value, element);
+    currentClasses = toClassNames(token);
+    return token;
   }
 
   if (typeof val === 'object' && val !== null && element) {
@@ -378,41 +379,16 @@ export function normalizeClassValue(val, element) {
         continue;
       }
 
-      /**
-       * @this {Element}
-       * @param {any} newVal
-       */
-      function applyValue(newVal) {
-        if (newVal instanceof Promise) {
-          newVal.then((newValue) => {
-            try {
-              if (newValue) {
-                this.classList.add(...key.split(' '));
-              } else {
-                this.classList.remove(...key.split(' '));
-              }
-            } catch {
-              //
-            }
-          });
-          return;
-        }
-        try {
-          const newValue = newVal;
-          if (newValue) {
-            this.classList.add(...key.split(' '));
-          } else {
-            this.classList.remove(...key.split(' '));
-          }
-        } catch {
-          //
-        }
-      }
+      const classNames = toClassNames(key);
+      const applyValue = latestOnly((isOn) => {
+        if (isOn) element.classList.add(...classNames);
+        else element.classList.remove(...classNames);
+      });
 
       addCellListener(element, value, applyValue, false);
       const currentValue = value.get();
       if (currentValue instanceof Promise) {
-        currentValue.then((newValue) => applyValue.bind(element)(newValue));
+        applyValue(currentValue);
         continue;
       }
       if (currentValue) {
@@ -471,70 +447,57 @@ function setDOMEventListener(el, key, value) {
       return;
     }
   } else {
-    const oldValue = element.__modifiedListenerList.get(rawEventName);
-    const oldUserFunction = oldValue?.__getInnerFunction?.();
-    if (
-      oldValue !== undefined &&
-      oldUserFunction &&
-      oldUserFunction !== value
-    ) {
-      element.removeEventListener(eventName, oldUserFunction);
+    // The listener added to the element is a wrapper around the handler, so
+    // that wrapper is what has to be removed.
+    const oldListener = element.__modifiedListenerList.get(rawEventName);
+    if (oldListener !== undefined) {
+      if (oldListener.__getInnerFunction() === value) return;
+      element.removeEventListener(eventName, oldListener);
       element.__modifiedListenerList.delete(rawEventName);
     }
 
     if (typeof value === 'function') {
-      /** @type {WrapperFn | undefined} */
+      /** @type {WrapperFn} */
       let wrapper = function (event) {
-        return value.bind(this)(event);
-      };
-      wrapper.__getInnerFunction = function () {
-        this; // only here to silence biome.
-        return value;
+        return value.call(this, event);
       };
 
       /** @type {Record<string, unknown>} */
       const options = {};
       for (const modifier of modifiers) {
-        const oldWrapper = wrapper;
+        const inner = wrapper;
         if (modifier === 'self') {
           wrapper = function (event) {
             if (event.target !== event.currentTarget) return;
-            oldWrapper.bind(this)(event);
+            return inner.call(this, event);
           };
         } else if (modifier === 'prevent') {
           wrapper = function (event) {
             event.preventDefault();
-            oldWrapper.bind(this)(event);
+            return inner.call(this, event);
           };
         } else if (modifier === 'once') {
           options.once = true;
           wrapper = function (event) {
-            oldWrapper.bind(this)(event);
-            const element = /** @type {JsxElement} */ (event.currentTarget);
-            element?.__modifiedListenerList.delete(rawEventName);
+            // The browser removes a `once` listener after it runs.
+            element.__modifiedListenerList.delete(rawEventName);
+            return inner.call(this, event);
           };
         } else if (modifier === 'stop') {
           wrapper = function (event) {
             event.stopPropagation();
-            oldWrapper.bind(this)(event);
-            const element = /** @type {JsxElement} */ (event.currentTarget);
-            element.__modifiedListenerList.delete(rawEventName);
+            return inner.call(this, event);
           };
         } else if (modifier === 'passive') {
           options.passive = true;
         }
-
-        wrapper.__getInnerFunction = function () {
-          this; // only here to silence biome.
-          if (oldWrapper.__getInnerFunction === wrapper?.__getInnerFunction) {
-            return oldWrapper;
-          }
-          return oldWrapper?.__getInnerFunction?.();
-        };
       }
 
-      element.addEventListener(eventName, wrapper, options);
-      element.__modifiedListenerList.set(rawEventName, wrapper);
+      const listener = Object.assign(wrapper, {
+        __getInnerFunction: () => value,
+      });
+      element.addEventListener(eventName, listener, options);
+      element.__modifiedListenerList.set(rawEventName, listener);
     }
   }
 }
@@ -606,18 +569,13 @@ export function setAttribute(
     const html = value.__html;
     if (Cell.isCell(html)) {
       if (html instanceof AsyncCell) useAwait()?.waitUntil(html);
-      /**
-       * @this {Element}
-       * @param {string | Promise<string>} newValue
-       */
-      function applyInnerHTML(newValue) {
-        if (newValue instanceof Promise) {
-          newValue.then((resolved) => applyInnerHTML.bind(this)(resolved));
-        } else if (this.innerHTML !== newValue) {
-          this.innerHTML = newValue;
-        }
-      }
-      addCellListener(element, html, applyInnerHTML);
+      addCellListener(
+        element,
+        html,
+        latestOnly((newValue) => {
+          if (element.innerHTML !== newValue) element.innerHTML = newValue;
+        })
+      );
     } else if (typeof html === 'string' && element.innerHTML !== html) {
       element.innerHTML = html;
     }
@@ -646,9 +604,9 @@ export function setAttribute(
     return;
   }
 
-  const attributeName = key
-    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
-    .toLowerCase();
+  const attributeName = lowerCasedHTMLAttributes.has(key)
+    ? key.toLowerCase()
+    : key.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
 
   if (attributeName === 'class-name' || attributeName === 'class') {
     const normalizedClass = normalizeClassValue(value, element);
@@ -661,8 +619,86 @@ export function setAttribute(
   }
 
   if (isSomewhatFalsy(value)) {
-    element.removeAttribute(key);
+    element.removeAttribute(attributeName);
   } else {
     element.setAttribute(attributeName, value);
   }
+
+  // Once the user edits a field, its attribute no longer sets what it shows;
+  // the property does. The attribute is still set above, for server output.
+  if (key === 'value' && showsValueProperty(element)) {
+    const field = /** @type {HTMLInputElement} */ (/** @type {any} */ (el));
+    const nextValue = isSomewhatFalsy(value) ? '' : String(value);
+    // Writing the same value again would move the caret to the end.
+    if (field.value !== nextValue) field.value = nextValue;
+    // A select can only take a value its options have; until one does, the
+    // value waits (see keepSelectValue).
+    if (isSomewhatFalsy(value)) boundSelects.delete(field);
+    else if (field.localName === 'select') {
+      boundSelects.set(field, field.value === nextValue ? null : nextValue);
+    }
+  } else if (key === 'checked' && 'checked' in element) {
+    element.checked = !isSomewhatFalsy(value);
+  }
+}
+
+/** Inputs whose `value` property only mirrors the attribute. */
+const attributeValueInputs = new Set([
+  'button',
+  'checkbox',
+  'file',
+  'hidden',
+  'image',
+  'radio',
+  'reset',
+  'submit',
+]);
+
+/**
+ * Whether what an element shows is its `value` property, which stops following
+ * the attribute once the user edits it. Other elements with such a property
+ * (`<li>`, `<progress>`, a checkbox) take their value from the attribute, and
+ * writing the property would give them one where none was set.
+ *
+ * @param {any} element
+ */
+function showsValueProperty(element) {
+  // Virtual elements have no `value` property.
+  if (!('value' in element)) return false;
+  if (element.localName === 'input') {
+    return !attributeValueInputs.has(element.type);
+  }
+  return element.localName === 'textarea' || element.localName === 'select';
+}
+
+/**
+ * The selects given a `value`, each with the value it could not take yet
+ * because no option has it, or `null`.
+ * @type {WeakMap<object, string | null>}
+ */
+const boundSelects = new WeakMap();
+
+/**
+ * Runs a change to the children of `parent`. When that changes the options of
+ * a select that was given a `value`, the select then takes the value it was
+ * waiting for, or goes back to the one it showed, the user's choice included.
+ *
+ * @template T
+ * @param {any} parent
+ * @param {() => T} change
+ * @returns {T}
+ */
+export function keepSelectValue(parent, change) {
+  const select = parent?.localName === 'optgroup' ? parent.parentNode : parent;
+  if (!boundSelects.has(select)) return change();
+
+  const wanted = boundSelects.get(select) ?? select.value;
+  const result = change();
+  for (const option of select.options) {
+    if (option.value !== wanted) continue;
+    if (select.value !== wanted) select.value = wanted;
+    boundSelects.set(select, null);
+    break;
+  }
+  return result;
 }

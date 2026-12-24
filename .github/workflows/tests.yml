@@ -3,11 +3,12 @@ name: Run Tests (pnpm)
 on:
   workflow_call:
   pull_request:
-    branches: [main]
+    branches: [main, next]
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Playwright has no Chromium build for ubuntu-latest (26.04) yet.
+    runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v4

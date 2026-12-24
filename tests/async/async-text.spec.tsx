@@ -131,6 +131,24 @@ const runTests = () => {
 
     expect(getTextContent(result)).toBe('Count: 42');
   });
+
+  it('should ignore a promise that settles after a newer value', async () => {
+    const renderer = getActiveRenderer();
+    let resolveSlow!: (value: string) => void;
+    const slow = new Promise<string>((resolve) => {
+      resolveSlow = resolve;
+    });
+    const cell = Cell.source<Promise<string> | string>(slow);
+    const App = () => <div>{cell}</div>;
+    const result = renderer.render(App) as NodeLike;
+
+    cell.set('fresh');
+    expect(getTextContent(result)).toBe('fresh');
+
+    resolveSlow('stale');
+    await slow;
+    expect(getTextContent(result)).toBe('fresh');
+  });
 };
 
 describe('Async Text Nodes', () => {

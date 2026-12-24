@@ -90,4 +90,28 @@ describe('beforenavigate event', () => {
 
     router.removeEventListener('beforenavigate', listener);
   });
+
+  it('beforenavigate event can cancel router.back()', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'a', path: '/a', component: () => 'A' },
+        { name: 'b', path: '/b', component: () => 'B' },
+      ]),
+    });
+
+    await router.navigate('/a');
+    await router.navigate('/b');
+
+    const listener = vi.fn((event: Event) => event.preventDefault());
+    router.addEventListener('beforenavigate', listener);
+    await router.back();
+    router.removeEventListener('beforenavigate', listener);
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(router.getCurrentRoute().get().fullPath).toBe('/b');
+
+    // The cancelled back() left the history as it was.
+    await router.back();
+    expect(router.getCurrentRoute().get().fullPath).toBe('/a');
+  });
 });

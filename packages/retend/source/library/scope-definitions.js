@@ -9,6 +9,13 @@
  * file, its name, and its position among same-named scopes created in that
  * file during one evaluation.
  *
+ * The two are not equally sure. An export replaced by a hot update is a new
+ * version of the same scope. A definition site that creates a scope again is
+ * either a module evaluated again or code calling `createScope` dynamically
+ * (inside a function or a component), and nothing tells them apart. So those
+ * links wait until an update is applied, and are followed only by a consumer
+ * that would otherwise find no provider.
+ *
  * This module has no imports. `createScope` runs while `scope.js` is still
  * being evaluated inside an import cycle, so the state it uses must already
  * exist by then.
@@ -16,13 +23,22 @@
  * @import { Scope } from './scope.js'
  */
 
+/** The first version of a scope, over links made by export name. */
+const ExportedFamily = Symbol('retend:ExportedScopeFamily');
+/** The first version of a scope, over links of both kinds. */
 const ScopeFamily = Symbol('retend:ScopeFamily');
-let linkedScopes = 0;
+let hasLinkedScopes = false;
 
 /** @type {Map<string, Scope>} */
 const scopesByDefinition = new Map();
 /** @type {Map<string, number> | null} */
 let definitionsThisTick = null;
+/**
+ * For each definition redefined since the last hot update, the scope it held
+ * at that update: the one that will be linked to the newest definition.
+ * @type {Map<string, Scope>}
+ */
+const pendingLinks = new Map();
 
 /**
  * Production builds replace `process.env.NODE_ENV`, so definition tracking
@@ -38,30 +54,61 @@ const tracksDefinitions = (() => {
 })();
 
 /**
- * The first version of `scope`, which every later version links to.
  * @param {Scope} scope
+ * @param {symbol} kind
  * @returns {Scope}
  */
-export function getScopeFamily(scope) {
-  return /** @type {Scope} */ (Reflect.get(scope, ScopeFamily) ?? scope);
-}
-
-/** Whether any scope has been linked to an earlier version. */
-export function hasLinkedScopes() {
-  return linkedScopes > 0;
+function familyOf(scope, kind) {
+  return /** @type {Scope} */ (Reflect.get(scope, kind) ?? scope);
 }
 
 /**
- * Links `next` to the family of `previous`.
+ * @param {Scope} previous
+ * @param {Scope} next
+ * @param {symbol} kind
+ */
+function joinFamily(previous, next, kind) {
+  const family = familyOf(previous, kind);
+  if (familyOf(next, kind) === family) return;
+  Reflect.set(next, kind, family);
+  hasLinkedScopes = true;
+}
+
+/**
+ * Links a scope exported by a hot-updated module to the export it replaces.
  * @param {Scope} previous
  * @param {Scope} next
  */
 export function linkScopes(previous, next) {
-  if (previous === next) return;
-  const family = getScopeFamily(previous);
-  if (getScopeFamily(next) === family) return;
-  Reflect.set(next, ScopeFamily, family);
-  linkedScopes++;
+  joinFamily(previous, next, ExportedFamily);
+  joinFamily(previous, next, ScopeFamily);
+}
+
+/**
+ * Finds the provider that supplies `scope` to a consumer: the nearest one of
+ * any version of it. A version known only by its definition site supplies it
+ * when there is no other.
+ *
+ * @template {{ scope: Scope, parent: T | null }} T
+ * @param {T | null} providers The nearest provider, which links to the next.
+ * @param {Scope} scope
+ * @returns {T | null}
+ */
+export function findProvider(providers, scope) {
+  /** @param {(candidate: Scope) => boolean} matches */
+  const nearest = (matches) => {
+    let link = providers;
+    while (link && !matches(link.scope)) link = link.parent;
+    return link;
+  };
+  if (!hasLinkedScopes) return nearest((candidate) => candidate === scope);
+
+  const exported = familyOf(scope, ExportedFamily);
+  const family = familyOf(scope, ScopeFamily);
+  return (
+    nearest((candidate) => familyOf(candidate, ExportedFamily) === exported) ??
+    nearest((candidate) => familyOf(candidate, ScopeFamily) === family)
+  );
 }
 
 /**
@@ -107,5 +154,19 @@ export function trackScopeDefinition(scope, name) {
   const definition = `${site}\n${ordinal}`;
   const previous = scopesByDefinition.get(definition);
   scopesByDefinition.set(definition, scope);
-  if (previous) linkScopes(previous, scope);
+  if (previous && !pendingLinks.has(definition)) {
+    pendingLinks.set(definition, previous);
+  }
+}
+
+/**
+ * Links every scope redefined since the last hot update to the scope it
+ * replaces. Called when a hot update is applied.
+ */
+export function commitPendingScopeLinks() {
+  for (const [definition, previous] of pendingLinks) {
+    const next = scopesByDefinition.get(definition);
+    if (next) joinFamily(previous, next, ScopeFamily);
+  }
+  pendingLinks.clear();
 }

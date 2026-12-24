@@ -77,8 +77,8 @@ export default function OgPreview() {
             total={total}
             seats={SEATS}
             price={PRICE}
-            onChange={ignoreChange}
             class="w-[384px] [zoom:0.82]"
+            onChange={ignoreChange}
           />
         </div>
       </div>

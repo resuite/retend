@@ -23,7 +23,7 @@ export function hotReloadModule(
   newModule: ModuleNamespace,
   oldModule: ModuleNamespace
 ): void {
-  __HMR_RUNTIME.applyHotUpdate([[newModule, oldModule]], options);
+  __HMR_RUNTIME.applyHotUpdate([[newModule, oldModule, options]]);
 }
 
 /**

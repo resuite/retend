@@ -21,43 +21,62 @@ const MATCH_MEDIA_CACHE_KEY = Symbol('hooks:useMatchMedia:queriesCache');
  */
 export const useMatchMedia = (query) => {
   const { globalData } = getGlobalContext();
-  /** @type {Map<string, [SourceCell<boolean>, number, MediaQueryList | undefined]> | undefined} */
+  /** @type {Map<string, MatchMediaEntry> | undefined} */
   let queries = globalData.get(MATCH_MEDIA_CACHE_KEY);
   if (!queries) {
     queries = new Map();
     globalData.set(MATCH_MEDIA_CACHE_KEY, queries);
   }
-  /** @type {MediaQueryList | undefined} */
-  let mediaQueryList;
-  let data = queries.get(query);
-  if (!data) {
+  let entry = queries.get(query);
+  if (!entry) {
     const renderer = getActiveRenderer();
     const { host: window } = renderer;
-    mediaQueryList =
+    const mediaQueryList =
       'matchMedia' in window ? window.matchMedia(query) : undefined;
-    const initialValue = mediaQueryList ? mediaQueryList.matches : false;
-    data = [Cell.source(initialValue), 0, mediaQueryList];
-    queries.set(query, data);
+    entry = {
+      match: Cell.source(mediaQueryList ? mediaQueryList.matches : false),
+      count: 0,
+      mediaQueryList: undefined,
+      listener: undefined,
+    };
+    queries.set(query, entry);
   }
-  const [match] = data;
+  const data = entry;
+  const cache = queries;
   onSetup(() => {
-    /** @type (event: MediaQueryListEvent) => void */
-    let listener;
-    if (data[1] === 0) {
-      mediaQueryList = window.matchMedia(query);
-      data[0].set(mediaQueryList.matches);
-      data[2] = mediaQueryList;
-      listener = (event) => data[0].set(event.matches);
-      mediaQueryList?.addEventListener('change', listener);
+    const { host: window } = getActiveRenderer();
+    if (!('matchMedia' in window)) return;
+    if (data.count === 0) {
+      const mediaQueryList = window.matchMedia(query);
+      data.match.set(mediaQueryList.matches);
+      /** @param {MediaQueryListEvent} event */
+      const listener = (event) => data.match.set(event.matches);
+      mediaQueryList.addEventListener('change', listener);
+      // Kept with the shared entry, so whichever caller is last to go
+      // removes it.
+      data.mediaQueryList = mediaQueryList;
+      data.listener = listener;
     }
-    data[1]++;
+    data.count++;
     return () => {
-      data[1]--;
-      if (data[1] === 0) {
-        data[2]?.removeEventListener('change', listener);
-        queries.delete(query);
+      data.count--;
+      if (data.count === 0) {
+        if (data.listener) {
+          data.mediaQueryList?.removeEventListener('change', data.listener);
+        }
+        data.mediaQueryList = undefined;
+        data.listener = undefined;
+        if (cache.get(query) === data) cache.delete(query);
       }
     };
   });
-  return Cell.derived(() => match.get());
+  return Cell.derived(() => data.match.get());
 };
+
+/**
+ * @typedef {object} MatchMediaEntry
+ * @property {SourceCell<boolean>} match
+ * @property {number} count
+ * @property {MediaQueryList | undefined} mediaQueryList
+ * @property {((event: MediaQueryListEvent) => void) | undefined} listener
+ */

@@ -62,6 +62,14 @@ pub(crate) const fn event_bit(event: NativeEventId) -> u32 {
     1 << (event as u32 - 1)
 }
 
+/// Events a disabled `<button>` swallows for itself and everything inside it,
+/// as browsers do: a press there fires no mouse down, mouse up or click on
+/// the button, its children or its ancestors.
+pub(crate) const DISABLED_PRESS_EVENTS: u32 = event_bit(NativeEventId::MouseDown)
+    | event_bit(NativeEventId::MouseUp)
+    | event_bit(NativeEventId::Click)
+    | event_bit(NativeEventId::DblClick);
+
 fn invalid<T>(
     index: usize,
     code: &'static str,
@@ -488,6 +496,10 @@ impl NativeNode {
         }
     }
 
+    pub(crate) fn is_disabled_button(&self) -> bool {
+        self.disabled && matches!(self.data, NodeData::Button)
+    }
+
     pub(crate) fn effective_tab_index(&self) -> Option<isize> {
         if self.disabled {
             return None;
@@ -733,12 +745,14 @@ impl NativeTree {
     }
 
     pub fn set_hovered(&mut self, window_id: WindowId, id: NodeId, hovered: bool) -> bool {
-        let active = self
+        // Pointer events can still arrive for a window that has just closed.
+        let Some(active) = self
             .windows
             .get(&window_id)
-            .expect("pointer events must reference a live native window")
-            .active_nodes
-            .contains(&id);
+            .map(|window| window.active_nodes.contains(&id))
+        else {
+            return false;
+        };
         let Some(node) = self
             .nodes
             .get_mut(&id)
@@ -790,6 +804,7 @@ impl NativeTree {
             .nodes
             .get(&id)
             .is_none_or(|node| node.window_id != window_id)
+            || self.is_inside_disabled_button(window_id, id)
         {
             return false;
         }
@@ -798,10 +813,9 @@ impl NativeTree {
         })
         .filter(|id| self.nodes[id].tracks_active())
         .collect();
-        let window = self
-            .windows
-            .get_mut(&window_id)
-            .expect("pointer events must reference a live native window");
+        let Some(window) = self.windows.get_mut(&window_id) else {
+            return false;
+        };
         let mut changed = false;
         for id in ancestors {
             if !window.active_nodes.insert(id) {
@@ -821,10 +835,9 @@ impl NativeTree {
     }
 
     pub fn release_pointer(&mut self, window_id: WindowId) -> bool {
-        let window = self
-            .windows
-            .get_mut(&window_id)
-            .expect("pointer events must reference a live native window");
+        let Some(window) = self.windows.get_mut(&window_id) else {
+            return false;
+        };
         if window.active_nodes.is_empty() {
             return false;
         }
@@ -942,6 +955,16 @@ impl NativeTree {
         self.presented_subscription_mask(window_id, id).is_some()
     }
 
+    /// Whether a node is a disabled `<button>` or inside one.
+    pub fn is_inside_disabled_button(&self, window_id: WindowId, id: NodeId) -> bool {
+        std::iter::successors(Some(id), |id| {
+            self.nodes.get(id).and_then(|node| node.parent)
+        })
+        .filter_map(|id| self.nodes.get(&id))
+        .take_while(|node| node.window_id == window_id)
+        .any(NativeNode::is_disabled_button)
+    }
+
     pub fn subscription_mask_in_path(&self, window_id: WindowId, target_id: NodeId) -> u32 {
         self.presented_subscription_mask(window_id, target_id)
             .unwrap_or_default()
@@ -957,9 +980,14 @@ impl NativeTree {
             return *mask;
         }
         let mut subscriptions = 0;
+        let mut disabled = false;
         let presented = self.walk_presented_path(window_id, id, |node| {
             subscriptions |= node.subscriptions;
+            disabled |= node.is_disabled_button();
         });
+        if disabled {
+            subscriptions &= !DISABLED_PRESS_EVENTS;
+        }
         let mask = presented.then_some(subscriptions);
         window.presented_paths.borrow_mut().insert(id, mask);
         mask
@@ -1113,7 +1141,11 @@ impl NativeTree {
     }
 
     pub fn outside_subscribers(&self, window_id: WindowId, target_id: NodeId) -> Vec<NodeId> {
-        if !self.is_presented(window_id, target_id) {
+        // A press on a disabled button is swallowed, so it is not a press
+        // outside anything either.
+        if !self.is_presented(window_id, target_id)
+            || self.is_inside_disabled_button(window_id, target_id)
+        {
             return Vec::new();
         }
         let Some(window) = self.windows.get(&window_id) else {
@@ -4164,5 +4196,15 @@ mod tests {
         .unwrap();
         assert_eq!(tab(&tree, 2), None);
         assert_eq!(tab(&tree, 3), Some(-1));
+    }
+
+    #[test]
+    fn pointer_events_for_a_closed_window_are_ignored() {
+        let (mut tree, window, root) = setup();
+        tree.close_window(window);
+
+        assert!(!tree.set_hovered(window, root, true));
+        assert!(!tree.press_node(window, root));
+        assert!(!tree.release_pointer(window));
     }
 }

@@ -841,20 +841,39 @@ function isCellGetCall(node) {
   return node.callee.property.name === 'get';
 }
 
-function containsCellGetCall(root) {
-  let found = false;
-  const expression = unwrapExpression(root);
+/**
+ * Whether an assignment or mutation target is reached through the value of a
+ * cell's `.get()`: `items.get()[0]`, `items.get().list.push(...)`. Keys and
+ * arguments along the way are not part of the target, so `obj[key.get()]`
+ * is not.
+ */
+function isReachedThroughCellGet(node) {
+  let current = unwrapExpression(node);
 
-  walkTree(expression, (current) => {
+  while (current) {
     if (isCellGetCall(current)) {
-      found = true;
-      return false;
+      return true;
     }
 
-    return true;
-  });
+    if (current.type === 'MemberExpression') {
+      current = unwrapExpression(current.object);
+      continue;
+    }
 
-  return found;
+    // A method's result, such as items.get().filter(...), can hold the
+    // cell's own objects.
+    if (
+      current.type === 'CallExpression' &&
+      current.callee.type === 'MemberExpression'
+    ) {
+      current = unwrapExpression(current.callee.object);
+      continue;
+    }
+
+    return false;
+  }
+
+  return false;
 }
 
 const requireSubmitPrevent = {
@@ -961,7 +980,7 @@ const noCellMutationWithoutSet = {
   createOnce(context) {
     return {
       AssignmentExpression(node) {
-        if (!containsCellGetCall(node.left)) {
+        if (!isReachedThroughCellGet(node.left)) {
           return;
         }
         context.report({ node: node.left, messageId: 'unexpected' });
@@ -983,7 +1002,7 @@ const noCellMutationWithoutSet = {
           return;
         }
 
-        if (!containsCellGetCall(node.callee.object)) {
+        if (!isReachedThroughCellGet(node.callee.object)) {
           return;
         }
         context.report({ node: node.callee.property, messageId: 'unexpected' });
@@ -993,13 +1012,13 @@ const noCellMutationWithoutSet = {
           return;
         }
 
-        if (!containsCellGetCall(node.argument)) {
+        if (!isReachedThroughCellGet(node.argument)) {
           return;
         }
         context.report({ node, messageId: 'unexpected' });
       },
       UpdateExpression(node) {
-        if (!containsCellGetCall(node.argument)) {
+        if (!isReachedThroughCellGet(node.argument)) {
           return;
         }
         context.report({ node, messageId: 'unexpected' });
@@ -1315,6 +1334,15 @@ const noModuleJsx = {
   },
 };
 
+/**
+ * Whether a parameter, or a parameter's default, belongs to a function that
+ * no-inline-object-type checks the parameters of.
+ */
+function isCheckedParam(node) {
+  const param = node.parent?.type === 'AssignmentPattern' ? node.parent : node;
+  return isFunctionNode(param.parent) && param.parent.params.includes(param);
+}
+
 const noInlineObjectType = {
   meta: {
     docs: {
@@ -1375,11 +1403,15 @@ const noInlineObjectType = {
           parent = parent.parent;
         }
 
+        // Parameters of functions with a body are reported by checkParam.
+        // Other annotated names, such as variables and the parameters of
+        // declared functions, are reported here.
         if (node.parent?.type === 'TSTypeAnnotation') {
           const owner = node.parent.parent;
           if (
-            owner?.type === 'Identifier' ||
-            owner?.type === 'AssignmentPattern'
+            (owner?.type === 'Identifier' ||
+              owner?.type === 'AssignmentPattern') &&
+            isCheckedParam(owner)
           ) {
             return;
           }
@@ -1516,8 +1548,9 @@ const propsDestructureFirst = {
               return true;
             });
 
+            // One report per component; the next component is still checked.
             if (reported) {
-              return;
+              break;
             }
           }
         }
@@ -1709,6 +1742,12 @@ const noGetInJsx = {
           return;
         }
 
+        // A cell's get() takes no argument; Map, URLSearchParams and
+        // Headers take one.
+        if (node.arguments.length > 0) {
+          return;
+        }
+
         let parent = node.parent;
         while (parent) {
           if (
@@ -1737,22 +1776,7 @@ const noGetInJsx = {
             parent.type === 'FunctionExpression' ||
             parent.type === 'FunctionDeclaration'
           ) {
-            const fnParent = parent.parent;
-            const isRenderCallback =
-              fnParent?.type === 'CallExpression' &&
-              fnParent.arguments?.includes(parent) &&
-              ((fnParent.callee.type === 'Identifier' &&
-                (fnParent.callee.name === 'For' ||
-                  fnParent.callee.name === 'If' ||
-                  fnParent.callee.name === 'Switch')) ||
-                (fnParent.callee.type === 'MemberExpression' &&
-                  !fnParent.callee.computed &&
-                  fnParent.callee.property.type === 'Identifier' &&
-                  (fnParent.callee.property.name === 'For' ||
-                    fnParent.callee.property.name === 'If' ||
-                    fnParent.callee.property.name === 'Switch')));
-
-            if (!isRenderCallback) {
+            if (!isRenderCallback(parent)) {
               return;
             }
           }
@@ -1771,6 +1795,62 @@ const noGetInJsx = {
     };
   },
 };
+
+/**
+ * Whether a call is one of Retend's control flow helpers, whose callbacks
+ * run while rendering: For, If, Switch or Switch.OnProperty.
+ */
+function isControlFlowCall(node) {
+  if (node?.type !== 'CallExpression') {
+    return false;
+  }
+
+  const { callee } = node;
+  if (callee.type === 'Identifier') {
+    return ['For', 'If', 'Switch'].includes(callee.name);
+  }
+
+  if (
+    callee.type !== 'MemberExpression' ||
+    callee.computed ||
+    callee.property.type !== 'Identifier'
+  ) {
+    return false;
+  }
+
+  if (['For', 'If', 'Switch'].includes(callee.property.name)) {
+    return true;
+  }
+
+  return (
+    callee.property.name === 'OnProperty' &&
+    callee.object.type === 'Identifier' &&
+    callee.object.name === 'Switch'
+  );
+}
+
+/**
+ * Whether a function is a render callback: passed straight to a control flow
+ * helper, or given in the object of cases or branches passed to one
+ * (`If(c, { true, false })`, `Switch(v, { a, b })`).
+ */
+function isRenderCallback(fn) {
+  const parent = fn.parent;
+  if (isControlFlowCall(parent) && parent.arguments.includes(fn)) {
+    return true;
+  }
+
+  if (parent?.type !== 'Property' || parent.value !== fn) {
+    return false;
+  }
+
+  const object = parent.parent;
+  return (
+    object?.type === 'ObjectExpression' &&
+    isControlFlowCall(object.parent) &&
+    object.parent.arguments.includes(object)
+  );
+}
 
 const noDerivedInJsx = {
   meta: {
@@ -1834,11 +1914,22 @@ const noDerivedInJsx = {
       }
     };
 
+    /** Top-level PascalCase functions of the file being linted. */
+    let components = new Set();
+
     return {
+      Program(node) {
+        components = new Set(getTopLevelFunctions(node, true));
+      },
       JSXExpressionContainer(node) {
         reportInlineDerived(node.expression);
       },
+      // What a component returns is rendered, like a JSX expression. A hook
+      // or helper returning a derived cell is how they are meant to work.
       ReturnStatement(node) {
+        if (!components.has(getContainingFunction(node))) {
+          return;
+        }
         reportInlineDerived(node.argument);
       },
     };
@@ -1996,7 +2087,8 @@ const componentStatementOrder = {
   createOnce(context) {
     return {
       Program(node) {
-        for (const component of getTopLevelJsxComponents(node)) {
+        // One report per component; the next component is still checked.
+        components: for (const component of getTopLevelJsxComponents(node)) {
           if (component.body.type !== 'BlockStatement') {
             continue;
           }
@@ -2056,7 +2148,7 @@ const componentStatementOrder = {
                     node: declaration,
                     messageId: 'unexpected',
                   });
-                  return;
+                  continue components;
                 }
 
                 if (order > lastOrder) {
@@ -2102,7 +2194,7 @@ const componentStatementOrder = {
 
             if (order !== -1 && order < lastOrder) {
               context.report({ node: bodyStatement, messageId: 'unexpected' });
-              return;
+              continue components;
             }
 
             if (order > lastOrder) {
@@ -2219,6 +2311,7 @@ const noGetInDerivedAsync = {
         walkOwnBody(callback.body, (current) => {
           if (
             current.type === 'CallExpression' &&
+            current.arguments.length === 0 &&
             current.callee.type === 'MemberExpression' &&
             !current.callee.computed &&
             current.callee.property.type === 'Identifier' &&
@@ -2526,6 +2619,19 @@ const preferBatchSet = {
   },
 };
 
+/**
+ * Whether a literal is a string path on this site: starting with one `/`,
+ * not `//` (another host). Read from the value, as not every parser gives
+ * the source text.
+ */
+function isInternalPath(node) {
+  return (
+    typeof node.value === 'string' &&
+    node.value.startsWith('/') &&
+    !node.value.startsWith('//')
+  );
+}
+
 const preferRouterNavigation = {
   meta: {
     docs: {
@@ -2576,17 +2682,7 @@ const preferRouterNavigation = {
           return;
         }
 
-        if (!node.right.raw.startsWith("'/")) {
-          if (!node.right.raw.startsWith('"/')) {
-            return;
-          }
-        }
-
-        if (node.right.raw.startsWith("'//")) {
-          return;
-        }
-
-        if (node.right.raw.startsWith('"//')) {
+        if (!isInternalPath(node.right)) {
           return;
         }
 
@@ -2625,17 +2721,7 @@ const preferRouterNavigation = {
             return;
           }
 
-          if (!node.arguments[0].raw.startsWith("'/")) {
-            if (!node.arguments[0].raw.startsWith('"/')) {
-              return;
-            }
-          }
-
-          if (node.arguments[0].raw.startsWith("'//")) {
-            return;
-          }
-
-          if (node.arguments[0].raw.startsWith('"//')) {
+          if (!isInternalPath(node.arguments[0])) {
             return;
           }
 
@@ -2658,17 +2744,7 @@ const preferRouterNavigation = {
             return;
           }
 
-          if (!node.arguments[2].raw.startsWith("'/")) {
-            if (!node.arguments[2].raw.startsWith('"/')) {
-              return;
-            }
-          }
-
-          if (node.arguments[2].raw.startsWith("'//")) {
-            return;
-          }
-
-          if (node.arguments[2].raw.startsWith('"//')) {
+          if (!isInternalPath(node.arguments[2])) {
             return;
           }
 
@@ -2725,6 +2801,12 @@ const noCellSetInDerived = {
           }
 
           if (current.callee.property.name !== 'set') {
+            return true;
+          }
+
+          // A cell's set() takes one value; Map and URLSearchParams take a
+          // key and a value.
+          if (current.arguments.length !== 1) {
             return true;
           }
 

@@ -2,6 +2,10 @@ import type { DOMRenderer } from 'retend-web';
 
 import { createUnique, getActiveRenderer } from 'retend';
 import {
+  EagerRoute,
+  MatchResult,
+  MatchedRoute,
+  Outlet,
   Router,
   createRouterRoot,
   defineRoutes,
@@ -555,5 +559,179 @@ describe('Router Matching', () => {
     expect(getTextContent(window.document.body)).toBe(
       'Parent:[]Child:[Grandchild:[Unique Data]]'
     );
+  });
+
+  it('should build the full path of catch-all, wildcard and hyphenated routes', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'docs', path: '/docs/:slug*', component: () => 'Docs' },
+        { name: 'user', path: '/users/:user-id', component: () => 'User' },
+        { name: 'not-found', path: '*', component: () => 'Not Found' },
+      ]),
+    });
+
+    await router.navigate('/docs/a/b');
+    let route = router.getCurrentRoute().get();
+    expect(route.fullPath).toBe('/docs/a/b');
+    expect(route.params.get('slug')).toBe('a/b');
+
+    await router.navigate('/users/42');
+    route = router.getCurrentRoute().get();
+    expect(route.fullPath).toBe('/users/42');
+    expect(route.params.get('user-id')).toBe('42');
+
+    await router.navigate('/missing/page?from=home');
+    route = router.getCurrentRoute().get();
+    expect(route.name).toBe('not-found');
+    expect(route.fullPath).toBe('/missing/page?from=home');
+  });
+
+  it('should switch layouts between sibling routes that share a path', async () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const { host: window } = renderer;
+    const AuthLayout = () => (
+      <div>
+        Auth: <Outlet />
+      </div>
+    );
+    const MainLayout = () => (
+      <div>
+        Main: <Outlet />
+      </div>
+    );
+    const router = new Router({
+      routes: defineRoutes([
+        {
+          path: '/',
+          component: AuthLayout,
+          children: [{ path: 'login', component: () => 'Login' }],
+        },
+        {
+          path: '/',
+          component: MainLayout,
+          children: [{ path: 'dashboard', component: () => 'Dashboard' }],
+        },
+      ]),
+    });
+    window.document.body.append(createRouterRoot(router));
+
+    await router.navigate('/login');
+    expect(getTextContent(window.document.body)).toBe('Auth: Login');
+
+    await router.navigate('/dashboard');
+    expect(getTextContent(window.document.body)).toBe('Main: Dashboard');
+  });
+
+  it('should keep the rendered layout when only its child route changes', async () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const { host: window } = renderer;
+    let layoutRenders = 0;
+    const Layout = () => {
+      layoutRenders++;
+      return (
+        <div>
+          Layout: <Outlet />
+        </div>
+      );
+    };
+    const router = new Router({
+      routes: defineRoutes([
+        {
+          path: '/',
+          component: Layout,
+          children: [
+            { path: 'one', component: () => 'One' },
+            { path: 'two', component: () => 'Two' },
+          ],
+        },
+      ]),
+    });
+    window.document.body.append(createRouterRoot(router));
+
+    await router.navigate('/one');
+    await router.navigate('/two');
+    expect(getTextContent(window.document.body)).toBe('Layout: Two');
+    expect(layoutRenders).toBe(1);
+  });
+
+  it('should keep a query value that contains a question mark', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'login', path: '/login', component: () => 'Login' },
+      ]),
+    });
+
+    await router.navigate('/login?next=/app?tab=2');
+    expect(router.getCurrentRoute().get().query.get('next')).toBe('/app?tab=2');
+  });
+
+  it('should strip .html only from the pathname', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'guide', path: '/guide', component: () => 'Guide' },
+      ]),
+    });
+
+    await router.navigate('/guide.html#intro');
+    let route = router.getCurrentRoute().get();
+    expect(route.name).toBe('guide');
+    expect(route.hash).toBe('intro');
+
+    await router.navigate('/guide#part.html');
+    route = router.getCurrentRoute().get();
+    expect(route.fullPath).toBe('/guide#part.html');
+    expect(route.hash).toBe('part.html');
+  });
+
+  it('should match static routes with non-ASCII characters', async () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const { host: window } = renderer;
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'cafe', path: '/café', component: () => 'Café' },
+      ]),
+    });
+    window.document.body.append(createRouterRoot(router));
+
+    await router.navigate('/café');
+    expect(router.getCurrentRoute().get().path).toBe('/café');
+    expect(getTextContent(window.document.body)).toBe('Café');
+  });
+
+  it('should skip consecutive transient routes when flattening a match', () => {
+    const matched = (path: string, options: Partial<EagerRoute<unknown>>) =>
+      new MatchedRoute(Object.assign(new EagerRoute<unknown>(path), options));
+    const layout = matched('/', { component: () => 'Layout' });
+    const first = matched('/a', { isTransient: true });
+    const second = matched('/a/b', { isTransient: true });
+    const page = matched('/a/b/c', { component: () => 'Page' });
+    layout.child = first;
+    first.child = second;
+    second.child = page;
+
+    const result = new MatchResult(
+      new Map(),
+      layout,
+      '/a/b/c',
+      new URLSearchParams(),
+      null
+    );
+    result.flattenTransientRoutes();
+
+    expect(result.subTree).toBe(layout);
+    expect(layout.child).toBe(page);
+  });
+
+  it('should keep percent-encoding in the full path of a wildcard route', async () => {
+    const router = new Router({
+      routes: defineRoutes([
+        { name: 'file', path: '/files/*', component: () => 'File' },
+      ]),
+    });
+
+    for (const path of ['/files/a%3Fb', '/files/100%25', '/files/a%2Fb']) {
+      await router.navigate(path);
+      expect(router.getCurrentRoute().get().fullPath).toBe(path);
+    }
   });
 });

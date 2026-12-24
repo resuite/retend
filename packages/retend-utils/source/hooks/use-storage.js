@@ -79,17 +79,42 @@ export const useSessionStorage = createStorageOptions(
 );
 
 /**
- * Safely parses a JSON string and returns the parsed value or null on error.
- * @template T
- * @param {string} jsonString - The JSON string to parse.
- * @returns {T | null} The parsed value or null if parsing fails.
+ * The cell for one storage key, shared by every caller.
+ * @typedef StorageEntry
+ * @property {SourceCell<any>} cell
+ * @property {any} initialValue What the cell holds when storage has no value.
+ * @property {boolean} syncing Whether the cell's next change came from the
+ * storage itself, so that it must not be written back.
  */
-function safeParseJson(jsonString) {
+
+/**
+ * Reads a stored JSON string.
+ * @param {string | null} stored
+ * @returns {{ value: any } | null} `null` when nothing is stored, or when it
+ * cannot be read.
+ */
+function parseStored(stored) {
+  if (stored === null) return null;
   try {
-    return JSON.parse(jsonString);
+    return { value: JSON.parse(stored) };
   } catch (error) {
     console.error('Error parsing JSON:', error);
-    // @ts-ignore: The error is a JSON.parse error.
+    return null;
+  }
+}
+
+/**
+ * The storage object, or `null` when the browser refuses access to it (for
+ * example a `SecurityError` when storage is blocked).
+ *
+ * @param {any} window
+ * @param {'localStorage' | 'sessionStorage'} storageType
+ * @returns {Storage | null}
+ */
+function getStorage(window, storageType) {
+  try {
+    return window[storageType] ?? null;
+  } catch {
     return null;
   }
 }
@@ -103,69 +128,93 @@ function createStorageOptions(key, storageType) {
   return createSharedHook({
     key,
     initialData: () => ({
-      /** @type {Map<string, SourceCell<any>>} */
-      cells: new Map(),
+      /** @type {Map<string, StorageEntry>} */
+      entries: new Map(),
+      // The cells are shared by every caller, so what they do with storage
+      // must not end with the first caller. Their effects live in a context
+      // of their own that is never destroyed.
+      context: Cell.context(),
+      warned: false,
     }),
     setup: (data, window) => {
+      /**
+       * A removed value, or one that cannot be read, gives the starting value,
+       * without writing it back to storage.
+       * @param {StorageEntry} entry
+       * @param {string | null} stored
+       */
+      const applyFromStorage = (entry, stored) => {
+        const parsed = parseStored(stored);
+        entry.syncing = true;
+        try {
+          entry.cell.set(parsed ? parsed.value : entry.initialValue);
+        } finally {
+          entry.syncing = false;
+        }
+      };
+
       data.handleStorageChange = (event) => {
         if (
           !(event instanceof StorageEvent) ||
-          event.storageArea !== window[storageType] ||
-          !event.key
+          event.storageArea !== getStorage(window, storageType)
         ) {
           return;
         }
 
-        const cell = data.cells.get(event.key);
-        if (cell) {
-          const newValue = event.newValue;
-          cell.set(newValue !== null ? safeParseJson(newValue) : null);
+        // A null key means the whole storage was cleared.
+        if (event.key === null) {
+          for (const entry of data.entries.values()) {
+            applyFromStorage(entry, null);
+          }
+          return;
         }
+
+        const entry = data.entries.get(event.key);
+        if (entry) applyFromStorage(entry, event.newValue);
       };
       window.addEventListener('storage', data.handleStorageChange);
     },
-    teardown: (data, { window }) => {
+    teardown: (data, window) => {
       window.removeEventListener('storage', data.handleStorageChange);
     },
     getValue: (data, key, initialValue) => {
-      let coreCell = data.cells.get(key);
+      const existing = data.entries.get(key);
+      if (existing) return existing.cell;
 
-      if (!coreCell) {
-        const renderer = getActiveRenderer();
-        const { host: window } = renderer;
-        const valueFromStorage = window[storageType].getItem(key);
-        const value =
-          valueFromStorage !== null
-            ? safeParseJson(valueFromStorage)
-            : initialValue;
+      const { host: window } = getActiveRenderer();
+      const storage = getStorage(window, storageType);
 
-        coreCell = Cell.source(value);
-        data.cells.set(key, coreCell);
-
-        if (valueFromStorage === null) {
-          window[storageType].setItem(key, JSON.stringify(value));
+      /** @param {any} value */
+      const write = (value) => {
+        try {
+          storage?.setItem(key, JSON.stringify(value));
+        } catch (error) {
+          // Full storage: the cell keeps working in memory.
+          if (data.warned) return;
+          data.warned = true;
+          console.warn(
+            `[retend-utils] Could not write to ${storageType}; values are kept in memory only.`,
+            error
+          );
         }
-
-        coreCell.listen((value) => {
-          const renderer = getActiveRenderer();
-          const { host: window } = renderer;
-          window[storageType].setItem(key, JSON.stringify(value));
-        });
-      }
-
-      const returnCell = Cell.source(coreCell.get());
-
-      returnCell.listen((value) => {
-        coreCell.set(value);
-      });
-
-      /** @param {typeof initialValue} value */
-      const update = (value) => {
-        returnCell.set(value);
       };
-      coreCell.listen(update, { weak: true });
-      Reflect.set(returnCell, '__:update', update);
-      return returnCell;
+
+      const parsed = parseStored(storage ? storage.getItem(key) : null);
+      const cell = Cell.source(parsed ? parsed.value : initialValue);
+      /** @type {StorageEntry} */
+      const entry = { cell, initialValue, syncing: false };
+      data.entries.set(key, entry);
+      if (!parsed) write(initialValue);
+
+      // The first listener, so a change made by another one, such as a
+      // correction of the synced value, comes after and is written.
+      Cell.runWithContext(data.context, () => {
+        cell.listen((value) => {
+          if (entry.syncing) entry.syncing = false;
+          else write(value);
+        });
+      });
+      return cell;
     },
   });
 }

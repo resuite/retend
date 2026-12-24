@@ -77,9 +77,16 @@ export function useComponentTreeSearch(args: UseComponentTreeSearchArgs) {
       } satisfies SearchResult;
     }
 
+    // Read every node's children through get() before waiting, so that a
+    // component mounting or unmounting anywhere in the tree searches again.
+    const order = collectAllNodes(currentRoots, (node) => {
+      const children = getNodeChildren(node);
+      get(children);
+      return children;
+    });
+
     await delay(80);
 
-    const order = collectAllNodes(currentRoots, getNodeChildren);
     const visible = new Set<ComponentTreeNode>();
     const matchingBranch = new Set<ComponentTreeNode>();
     let matchCount = 0;

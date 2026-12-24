@@ -1,9 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const packageRoot = path.dirname(
-  path.dirname(path.dirname(new URL(import.meta.url).pathname))
-);
+// A real file path, so that Windows drive letters and spaces in folder names
+// work.
+const packageRoot = fileURLToPath(new URL('../../', import.meta.url));
 
 /**
  * @typedef {Record<string, any>} Answers

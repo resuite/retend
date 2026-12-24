@@ -59,8 +59,8 @@ function StepButton<T extends string>(props: StepButtonProps<T>) {
     <button
       type="button"
       aria-pressed={isActive}
-      onClick={() => onSelect(step.value)}
       class={buttonClass}
+      onClick={() => onSelect(step.value)}
     >
       <span class="text-small font-mono tabular-nums empty:hidden">
         {step.marker ?? ''}

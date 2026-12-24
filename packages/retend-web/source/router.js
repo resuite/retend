@@ -18,14 +18,41 @@ function getFullPath(window) {
  * @returns {() => void} A function that detaches the router from the window.
  */
 export function attachRouter(router, window) {
-  const handler = async () => {
-    const path = getFullPath(window);
-    await router.sync(path);
+  /**
+   * A `history.go()` made for `router.back()` that the browser has not
+   * finished: the page it goes to, and the navigations completed meanwhile.
+   * Traversal is asynchronous, and an entry pushed before it lands would be
+   * traversed away from.
+   * @type {{ path: string, completed: RouteLoadCompletedEvent[] } | null}
+   */
+  let traversal = null;
+
+  const handleLocationChange = async () => {
+    await router.sync(getFullPath(window));
     // History traversal syncs without `routeloadcompleted`,
     // which is where navigations apply the title; apply it here too.
     if (router.title) {
       window.document.title = router.title;
     }
+  };
+
+  const handlePopState = async () => {
+    if (traversal) {
+      const { path, completed } = traversal;
+      traversal = null;
+      const isEcho = getFullPath(window) === path;
+      for (const event of completed) handleRouteLoadCompleted(event);
+      // The router made this move itself. Syncing to it would cancel a
+      // navigation that has started since.
+      if (isEcho) return;
+    }
+    await handleLocationChange();
+  };
+
+  // Comes after a `popstate` for the same move, which has usually synced it.
+  const handleHashChange = () => {
+    const { fullPath } = router.getCurrentRoute().get();
+    if (fullPath !== getFullPath(window)) void handleLocationChange();
   };
 
   /**
@@ -42,8 +69,13 @@ export function attachRouter(router, window) {
     if (title) {
       window.document.title = title;
     }
+    if (traversal) {
+      traversal.completed.push(event);
+      return;
+    }
     const goingBack = newHistoryLength < oldHistoryLength;
     if (goingBack) {
+      traversal = { path: fullPath, completed: [] };
       const negativeDiff = newHistoryLength - oldHistoryLength;
       window.history.go(negativeDiff);
       return;
@@ -58,18 +90,18 @@ export function attachRouter(router, window) {
     } else window.history?.pushState(null, '', nextPath);
   };
 
-  window?.addEventListener('popstate', handler);
-  window?.addEventListener('hashchange', handler);
-  window?.addEventListener('load', handler);
-  window?.addEventListener('DOMContentLoaded', handler);
+  window?.addEventListener('popstate', handlePopState);
+  window?.addEventListener('hashchange', handleHashChange);
+  window?.addEventListener('load', handleLocationChange);
+  window?.addEventListener('DOMContentLoaded', handleLocationChange);
   router.addEventListener('routelockprevented', handleRoutePrevented);
   router.addEventListener('routeloadcompleted', handleRouteLoadCompleted);
 
   return () => {
-    window?.removeEventListener('popstate', handler);
-    window?.removeEventListener('hashchange', handler);
-    window?.removeEventListener('load', handler);
-    window?.removeEventListener('DOMContentLoaded', handler);
+    window?.removeEventListener('popstate', handlePopState);
+    window?.removeEventListener('hashchange', handleHashChange);
+    window?.removeEventListener('load', handleLocationChange);
+    window?.removeEventListener('DOMContentLoaded', handleLocationChange);
     router.removeEventListener('routelockprevented', handleRoutePrevented);
     router.removeEventListener('routeloadcompleted', handleRouteLoadCompleted);
   };

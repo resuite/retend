@@ -8,8 +8,8 @@ import { getActiveRenderer, setActiveRenderer } from './renderer.js';
 // Must stay ahead of the imports that lead back into this module: see the
 // note at the top of scope-definitions.js.
 import {
-  getScopeFamily,
-  hasLinkedScopes,
+  commitPendingScopeLinks,
+  findProvider,
   linkScopes,
   trackScopeDefinition,
 } from './scope-definitions.js';
@@ -276,6 +276,10 @@ class EffectNode {
 
   async #runSetupFns() {
     if (this.#phase !== EffectPhase.Eligible) return;
+    // The node leaves Eligible before its first effect runs. An effect can
+    // mount children that activate themselves; neither a re-entrant call nor
+    // the loop over children below may run their effects a second time.
+    this.#phase = EffectPhase.Active;
     const epoch = this.#epoch;
     for (const effect of this.#setupFns) {
       /** @type {EffectResult} */
@@ -294,7 +298,6 @@ class EffectNode {
       }
       if (typeof cleanup === 'function') this.#disposeFns.push(cleanup);
     }
-    this.#phase = EffectPhase.Active;
     await Promise.all(
       this.#children
         .filter((child) => child.#phase === EffectPhase.Eligible)
@@ -305,7 +308,12 @@ class EffectNode {
   async activate() {
     if (this.#phase === EffectPhase.Deferred) {
       this.#phase = EffectPhase.Blocked;
-      this.#enableSubtree();
+      // Released, but only enabled once its parent is. An Await nested in a
+      // pending Await, or one that resolves before the root is activated
+      // (during hydration), stays blocked until its ancestor's activation
+      // enables the whole subtree.
+      const parent = this.#parent;
+      if (!parent || parent.#canActivate()) this.#enableSubtree();
     }
     if (!this.#canActivate()) return;
     this.#activateConnectedEffects();
@@ -459,26 +467,8 @@ export function createScope(name) {
  */
 export function useScopeContext(Scope) {
   const snapshotCtx = getState();
-  let link = snapshotCtx.scopes;
-  while (link) {
-    if (link.scope === Scope) return /** @type {T} */ (link.value);
-    link = link.parent;
-  }
-
-  // After a hot update, the provider above and this consumer may hold
-  // different versions of the same scope. The nearest provider of any version
-  // in the family supplies the value. This only runs when no exact match
-  // exists, so it never changes which provider an exact lookup finds.
-  if (hasLinkedScopes() && Scope) {
-    const family = getScopeFamily(Scope);
-    link = snapshotCtx.scopes;
-    while (link) {
-      if (getScopeFamily(link.scope) === family) {
-        return /** @type {T} */ (link.value);
-      }
-      link = link.parent;
-    }
-  }
+  const provider = Scope && findProvider(snapshotCtx.scopes, Scope);
+  if (provider) return /** @type {T} */ (provider.value);
 
   const scopeName = Scope?.key.description || 'UnknownScope';
   throw new MissingScopeError(scopeName);
@@ -805,4 +795,9 @@ export const __HMR_SYMBOLS = {
    * @param {Scope} next
    */
   linkScopes,
+  /**
+   * Links the scopes recreated by re-evaluated modules to the scopes they
+   * replace. Called when a hot update is applied.
+   */
+  commitScopeLinks: commitPendingScopeLinks,
 };

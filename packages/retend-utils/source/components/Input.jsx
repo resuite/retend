@@ -34,32 +34,24 @@ export function Input(props) {
     return model?.get();
   });
 
-  // From model to input.
+  // From model to input. Every value is written, including "", 0 and
+  // false; a value the field already shows is left alone, so typing is not
+  // interrupted.
   derivedModel.listen((value) => {
     const input = ref.get();
-    if (!value || !input) return;
-
-    const { type } = input;
-    if (type === 'file') {
-      const files = /** @type {File[]} */ (value);
-      const dataTransfer = new DataTransfer();
-      for (const file of files) {
-        dataTransfer.items.add(file);
-      }
-      input.files = dataTransfer.files;
-    } else {
-      input.value = String(value);
-    }
+    if (!input) return;
+    writeValueToInput(input, value);
   });
 
   onConnected(ref, (input) => {
-    // Propagate initial values.
+    // The model's value wins, unless it has none yet; then it takes the
+    // field's own value.
     if (model) {
       const modelValue = model.get();
-      if (modelValue) {
-        input.value = String(modelValue);
-      } else {
+      if (modelValue === undefined || modelValue === null) {
         model.set(getValueFromInput(input));
+      } else {
+        writeValueToInput(input, modelValue);
       }
     }
 
@@ -117,7 +109,9 @@ export function Input(props) {
  */
 
 /**
- * Extracts the appropriate value from an input element based on its type
+ * Extracts the appropriate value from an input element based on its type.
+ * An empty number field gives `NaN`, and an empty date field an invalid
+ * `Date`.
  *
  * @template {JSX.InputTypeHTMLAttribute} T - The input type (extends JSX.InputTypeHTMLAttribute)
  * @param {HTMLInputElement} element - The input element
@@ -140,11 +134,96 @@ function getValueFromInput(element) {
       return /** @type {Value} */ (Array.from(element.files ?? []));
     case 'number':
     case 'range':
-      return /** @type {Value} */ (Number(value));
+      return /** @type {Value} */ (value === '' ? NaN : Number(value));
     case 'date':
     case 'datetime-local':
       return /** @type {Value} */ (new Date(value));
     default:
       return /** @type {Value} */ (value);
   }
+}
+
+/**
+ * Shows a model value in an input element, in the form its type expects.
+ *
+ * @param {HTMLInputElement} input
+ * @param {unknown} value
+ *
+ * @private
+ */
+function writeValueToInput(input, value) {
+  if (isShownByInput(input, value)) return;
+  switch (input.type) {
+    case 'checkbox':
+    case 'radio':
+      input.checked = Boolean(value);
+      return;
+    case 'file': {
+      const dataTransfer = new DataTransfer();
+      for (const file of /** @type {File[]} */ (value ?? [])) {
+        dataTransfer.items.add(file);
+      }
+      input.files = dataTransfer.files;
+      return;
+    }
+    case 'number':
+    case 'range':
+      input.value =
+        typeof value === 'number' && Number.isNaN(value)
+          ? ''
+          : String(value ?? '');
+      return;
+    case 'date':
+    case 'datetime-local':
+      input.value = value instanceof Date ? formatDate(input.type, value) : '';
+      return;
+    default:
+      input.value = String(value ?? '');
+  }
+}
+
+/**
+ * Whether the input already shows the value, so writing it would only move
+ * the caret or drop what is being typed (such as "1." in a number field).
+ *
+ * @param {HTMLInputElement} input
+ * @param {unknown} value
+ */
+function isShownByInput(input, value) {
+  const current = getValueFromInput(input);
+  if (current instanceof Date && value instanceof Date) {
+    const a = current.getTime();
+    const b = value.getTime();
+    return a === b || (Number.isNaN(a) && Number.isNaN(b));
+  }
+  if (Array.isArray(current) && Array.isArray(value)) {
+    return (
+      current.length === value.length &&
+      current.every((file, index) => file === value[index])
+    );
+  }
+  return Object.is(current, value);
+}
+
+/**
+ * Formats a date the way a date or datetime-local input reads it. Dates are
+ * read as UTC midnight and date-times as local time, so they are written back
+ * the same way. An invalid date clears the field.
+ *
+ * @param {string} type
+ * @param {Date} date
+ */
+function formatDate(type, date) {
+  if (Number.isNaN(date.getTime())) return '';
+  if (type === 'date') return date.toISOString().slice(0, 10);
+  /** @param {number} n @param {number} [length] */
+  const pad = (n, length = 2) => String(n).padStart(length, '0');
+  let text =
+    `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (date.getSeconds() || date.getMilliseconds()) {
+    text += `:${pad(date.getSeconds())}`;
+    if (date.getMilliseconds()) text += `.${pad(date.getMilliseconds(), 3)}`;
+  }
+  return text;
 }

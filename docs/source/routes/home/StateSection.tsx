@@ -65,8 +65,8 @@ export function StateSection() {
         <StepList
           steps={steps}
           selected={focus}
-          onSelect={(value) => focus.set(value)}
           label="Parts of the demo"
+          onSelect={(value) => focus.set(value)}
         />
 
         <div>
@@ -79,7 +79,7 @@ export function StateSection() {
           </PaintingPanel>
 
           <div class="mt-6 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-            <div class="max-w-xl" aria-live="polite">
+            <div aria-live="polite" class="max-w-xl">
               <h3 class="text-ink text-[1.1875rem] tracking-[-0.01em]">
                 {title}
               </h3>

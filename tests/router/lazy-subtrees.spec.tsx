@@ -170,6 +170,79 @@ describe('Router Lazy Subtrees', () => {
     expect(currentRoute.get().name).toBe('finance-reports');
     expect(currentRoute.get().path).toBe('/finance/reports');
   });
+
+  it('should keep sibling routes after matching a lazy root route', async () => {
+    const home = defineRoute({
+      path: '/',
+      name: 'home',
+      component: () => 'Home',
+      children: [{ path: 'child', name: 'child', component: () => 'Child' }],
+    });
+    const router = new Router({
+      routes: defineRoutes([
+        { path: '/', subtree: lazy(() => Promise.resolve({ default: home })) },
+        { path: '/other', name: 'other', component: () => 'Other' },
+      ]),
+    });
+
+    await router.navigate('/');
+    await router.navigate('/other');
+    expect(router.getCurrentRoute().get().name).toBe('other');
+  });
+
+  it('should load a lazy route once when two navigations need it at the same time', async () => {
+    let loads = 0;
+    const docs = defineRoute({
+      path: '/docs',
+      name: 'docs',
+      component: () => 'Docs',
+      children: [{ path: 'intro', name: 'intro', component: () => 'Intro' }],
+    });
+    const router = new Router({
+      routes: defineRoutes([
+        {
+          path: '/docs',
+          subtree: lazy(() => {
+            loads++;
+            return Promise.resolve({ default: docs });
+          }),
+        },
+        { path: '/other', name: 'other', component: () => 'Other' },
+      ]),
+    });
+
+    await Promise.all([
+      router.navigate('/docs'),
+      router.navigate('/docs/intro'),
+    ]);
+    expect(loads).toBe(1);
+
+    await router.navigate('/other');
+    expect(router.getCurrentRoute().get().name).toBe('other');
+  });
+
+  it('should load a lazy subtree whose path has three segments', async () => {
+    const renderer = getActiveRenderer() as DOMRenderer;
+    const { host: window } = renderer;
+    const deep = defineRoute({
+      path: '/a/b/c',
+      name: 'deep',
+      component: () => 'Deep',
+    });
+    const router = new Router({
+      routes: defineRoutes([
+        {
+          path: '/a/b/c',
+          subtree: lazy(() => Promise.resolve({ default: deep })),
+        },
+      ]),
+    });
+    window.document.body.append(createRouterRoot(router));
+
+    await router.navigate('/a/b/c');
+    expect(router.getCurrentRoute().get().name).toBe('deep');
+    expect(getTextContent(window.document.body)).toBe('Deep');
+  });
 });
 
 describe('Router Lazy Subtrees with Advanced Matching', () => {

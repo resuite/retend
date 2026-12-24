@@ -50,15 +50,7 @@ export function HighlightOverlay() {
     if (!(target instanceof Element)) {
       return;
     }
-    const pointerEvent = event as MouseEvent;
-    const cursorX = pointerEvent.clientX;
-    const cursorY = pointerEvent.clientY;
-    const selectedComponent = matchToComponentNode({
-      target,
-      cursorX,
-      cursorY,
-      devRenderer,
-    });
+    const selectedComponent = matchToComponentNode({ target, devRenderer });
     if (selectedComponent) {
       devRenderer.selectedNode.set(selectedComponent);
     }

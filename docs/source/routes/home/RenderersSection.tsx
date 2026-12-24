@@ -135,8 +135,8 @@ function BoardTab() {
         <path
           d="M0 0.5 C 18 0.5, 22 4, 26 24 S 34 47.5, 48 47.5"
           fill="none"
-          class="stroke-ink/45"
           stroke-width="1"
+          class="stroke-ink/45"
         />
       </svg>
     </div>

@@ -80,7 +80,9 @@ export function createNodesFromTemplate(children, renderer) {
  */
 export function linkNodes(first, second, renderer) {
   let parent = first;
-  if (!second) return parent;
+  // Only nullish values are empty: 0, false and '' render as text, as they do
+  // everywhere else.
+  if (second === null || second === undefined) return parent;
 
   const stack = [second];
   while (stack.length > 0) {
@@ -91,7 +93,7 @@ export function linkNodes(first, second, renderer) {
       }
       continue;
     }
-    if (!childNode) continue;
+    if (childNode === null || childNode === undefined) continue;
 
     const normalized = normalizeJsxChild(childNode, renderer);
     parent = renderer.append(parent, normalized);
@@ -187,11 +189,9 @@ function createTextNode(subchild, renderer) {
     /** @type { Types["Node"]} */
     let textNode;
     if (subchild instanceof AsyncCell) useAwait()?.waitUntil(subchild);
-    /** @param {any} nextValue */
-    const nextTextUpdate = (nextValue) => {
-      if (nextValue instanceof Promise) nextValue.then(nextTextUpdate);
-      else renderer.updateText(String(nextValue), textNode);
-    };
+    const nextTextUpdate = latestOnly((nextValue) => {
+      renderer.updateText(String(nextValue), textNode);
+    });
 
     const initialValue = subchild.get();
     if (initialValue instanceof Promise) {
@@ -205,4 +205,26 @@ function createTextNode(subchild, renderer) {
   } else {
     return renderer.createText(String(subchild));
   }
+}
+
+/**
+ * Follows a value that can be a promise, such as a cell's. The returned
+ * function passes each value it is given to `apply`, a promise once it
+ * settles. Only the newest counts: a promise that settles after a newer value
+ * was given is stale, and is dropped.
+ *
+ * @template T
+ * @param {(value: T) => void} apply
+ * @returns {(value: T | Promise<T>) => void}
+ */
+export function latestOnly(apply) {
+  let version = 0;
+  return (value) => {
+    const current = ++version;
+    if (value instanceof Promise) {
+      value.then((resolved) => {
+        if (current === version) apply(resolved);
+      });
+    } else apply(value);
+  };
 }

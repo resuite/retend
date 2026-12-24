@@ -268,6 +268,19 @@ fn menu_target_class() -> &'static Class {
     unsafe { &*(pointer as *const Class) }
 }
 
+/// How far, in points, a requested menu position may be from the right-click
+/// that opened it and still count as opening at the click.
+const CLICK_TOLERANCE: f64 = 4.0;
+
+/// Whether a menu requested at `position` should open from the right-click at
+/// `click`, both in the view's coordinates: only when there is one and the
+/// position is at it. Otherwise it opens at the position it was given.
+fn opens_at_click(position: (f64, f64), click: Option<(f64, f64)>) -> bool {
+    click.is_some_and(|(x, y)| {
+        (x - position.0).abs() <= CLICK_TOLERANCE && (y - position.1).abs() <= CLICK_TOLERANCE
+    })
+}
+
 // The menu runs outside GPUI's App borrow; AppKit can synchronously ask the
 // first responder for its selected text and later deliver replacements.
 #[cfg(not(test))]
@@ -321,22 +334,29 @@ pub(crate) unsafe fn show_context_menu(
         let event: id = msg_send![app, currentEvent];
         // The menu runs after GPUI's input event has unwound. AppKit's
         // currentEvent may be unrelated to the click by this point.
-        let right_click_event = if event.is_null() {
-            false
+        let bounds: NSRect = msg_send![view, bounds];
+        // The requested position, in the view's bottom-up coordinates.
+        let location = NSPoint::new(
+            f32::from(position.x) as f64,
+            bounds.size.height - f32::from(position.y) as f64,
+        );
+        let right_click = if event.is_null() {
+            None
         } else {
             let event_type: usize = msg_send![event, type];
-            matches!(event_type, 3 | 4) // NSRightMouseDown / NSRightMouseUp
+            // NSRightMouseDown / NSRightMouseUp
+            matches!(event_type, 3 | 4).then(|| {
+                let in_window: NSPoint = msg_send![event, locationInWindow];
+                let in_view: NSPoint = msg_send![view, convertPoint: in_window fromView: nil];
+                (in_view.x, in_view.y)
+            })
         };
-        if right_click_event {
+        // Opening from the right-click event lets AppKit add its own items,
+        // such as Writing Tools, but places the menu at the click.
+        if opens_at_click((location.x, location.y), right_click) {
             let _: () = msg_send![class!(NSMenu), popUpContextMenu: native_menu
                 withEvent: event forView: view];
         } else {
-            // Use the actual GPUI click coordinates if AppKit has no matching event.
-            let bounds: NSRect = msg_send![view, bounds];
-            let location = NSPoint::new(
-                f32::from(position.x) as f64,
-                bounds.size.height - f32::from(position.y) as f64,
-            );
             let _: BOOL = msg_send![native_menu, popUpMenuPositioningItem: nil
                 atLocation: location inView: view];
         }
@@ -354,6 +374,17 @@ pub(crate) unsafe fn show_context_menu(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menus_open_from_the_right_click_only_when_asked_for_at_the_click() {
+        let click = Some((100.0, 200.0));
+        assert!(opens_at_click((100.0, 200.0), click));
+        assert!(opens_at_click((103.0, 197.0), click));
+        // An explicit position elsewhere is honoured.
+        assert!(!opens_at_click((300.0, 40.0), click));
+        // Without a right-click, the menu opens at its position.
+        assert!(!opens_at_click((100.0, 200.0), None));
+    }
 
     #[test]
     fn spelling_ranges_convert_utf16_offsets_without_splitting_unicode() {

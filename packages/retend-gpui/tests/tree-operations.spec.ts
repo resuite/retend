@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   appendNodes,
@@ -73,5 +73,61 @@ describe('logical tree insertion', () => {
 
     expect(group.children).toEqual([range[0], content, range[1]]);
     expect(content.parent).toBe(group);
+  });
+});
+
+describe('content given more than once', () => {
+  it('puts a node written into a range twice inside the range, once', () => {
+    const renderer = createRenderer();
+    const parent = renderer.createContainer('div');
+    const group = renderer.createGroup();
+    const range = createRange(group);
+    const sibling = renderer.createContainer('div');
+    const a = renderer.createContainer('div');
+    const b = renderer.createContainer('div');
+    appendNodes(parent, [group, sibling]);
+    renderer.render(() => parent);
+
+    writeRange(range, [a, b, a]);
+
+    // As in the DOM, the node goes where it was given last.
+    expect(parent.children).toEqual([range[0], b, a, range[1], sibling]);
+    expect(debugTree(renderer).poisoned).toBe(false);
+  });
+
+  it('appends a node given twice once', () => {
+    const renderer = createRenderer();
+    const parent = renderer.createContainer('div');
+    const a = renderer.createContainer('div');
+    const b = renderer.createContainer('div');
+
+    appendNodes(parent, [a, b, a]);
+
+    expect(parent.children).toEqual([b, a]);
+  });
+});
+
+describe('removed nodes', () => {
+  it('cleans up removed nodes after the window has closed', () => {
+    vi.useFakeTimers();
+    try {
+      const renderer = createRenderer();
+      const parent = renderer.createContainer('div');
+      const group = renderer.createGroup();
+      const range = createRange(group);
+      const child = renderer.createContainer('div');
+      appendNodes(parent, group);
+      renderer.render(() => parent);
+      writeRange(range, [child]);
+      renderer.flush();
+
+      // Removed nodes are destroyed on a later turn; the window closes first.
+      writeRange(range, []);
+      renderer.host.close();
+
+      expect(() => vi.runAllTimers()).not.toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

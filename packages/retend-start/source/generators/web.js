@@ -380,6 +380,8 @@ function getRetendDependencies(commitHash, useSSG = true) {
   }
 
   const deps = { ...CONFIG.dependencies };
+  // retend-gpui is for desktop projects only.
+  Reflect.deleteProperty(deps, 'retend-gpui');
   if (!useSSG) {
     Reflect.deleteProperty(deps, 'retend-server');
   }

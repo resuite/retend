@@ -173,6 +173,30 @@ const runTests = () => {
     expect(firstSpans[0]).toBe(secondSpans[1]);
     expect(firstSpans[1]).toBe(secondSpans[0]);
   });
+
+  it('should ignore a promise that settles after a newer list', async () => {
+    const renderer = getActiveRenderer();
+    let resolveSlow!: (value: string[]) => void;
+    const slow = new Promise<string[]>((resolve) => {
+      resolveSlow = resolve;
+    });
+    const list = Cell.source<Promise<string[]> | string[]>(slow);
+    const App = () => (
+      <div>
+        {For(list, (item: string) => (
+          <span>{item}</span>
+        ))}
+      </div>
+    );
+    const result = renderer.render(App) as NodeLike;
+
+    list.set(['fresh']);
+    expect(getTextContent(result)).toBe('fresh');
+
+    resolveSlow(['stale']);
+    await slow;
+    expect(getTextContent(result)).toBe('fresh');
+  });
 };
 
 describe('Async For', () => {

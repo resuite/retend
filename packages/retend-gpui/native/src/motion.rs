@@ -121,13 +121,13 @@ impl AnimatableProperty {
                 style.transform_origin = Some(value)
             }
             (Self::BackgroundColor, TransitionValue::Color(value)) => {
-                style.background_color = Some(u32::from(value));
+                style.background_color = Some(pack_color(value));
             }
             (Self::Color, TransitionValue::Color(value)) => {
-                style.color = Some(u32::from(value));
+                style.color = Some(pack_color(value));
             }
             (Self::BorderColor, TransitionValue::Color(value)) => {
-                style.border_color = Some(u32::from(value));
+                style.border_color = Some(pack_color(value));
             }
             (property, TransitionValue::Value(value)) => match property {
                 Self::Width => style.width = Some(LengthValue::Pixels(value)),
@@ -144,6 +144,18 @@ impl AnimatableProperty {
             _ => {}
         }
     }
+}
+
+/// Packs a colour as `0xRRGGBBAA`. A timing curve that overshoots, such as a
+/// springy `cubic-bezier`, takes channels past 0 or 1 partway through a
+/// transition; each is clamped so it cannot spill into its neighbour.
+fn pack_color(value: Rgba) -> u32 {
+    u32::from(Rgba {
+        r: value.r.clamp(0.0, 1.0),
+        g: value.g.clamp(0.0, 1.0),
+        b: value.b.clamp(0.0, 1.0),
+        a: value.a.clamp(0.0, 1.0),
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1759,5 +1771,29 @@ mod tests {
             kinds(&events).is_empty(),
             "completion must not fire without a run"
         );
+    }
+
+    #[test]
+    fn overshooting_color_transitions_keep_each_channel_in_range() {
+        let from = TransitionValue::Color(Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        });
+        let to = TransitionValue::Color(Rgba {
+            r: 0.0,
+            g: 1.0,
+            b: 0.0,
+            a: 1.0,
+        });
+        let mut style = NativeStyle::default();
+
+        // A curve such as cubic-bezier(.3, 1.6, .6, 1) goes past the end and
+        // then before the start.
+        AnimatableProperty::BackgroundColor.apply(&mut style, from.interpolate(&to, 1.15));
+        assert_eq!(style.background_color, Some(0x00ff00ff));
+        AnimatableProperty::BackgroundColor.apply(&mut style, from.interpolate(&to, -0.2));
+        assert_eq!(style.background_color, Some(0x000000ff));
     }
 }

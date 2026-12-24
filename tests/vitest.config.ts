@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 // On Android/Termux, Playwright hard-crashes with "Unsupported platform: android"
@@ -9,6 +10,14 @@ if (process.platform === 'android') {
 }
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      // DevTools source imports its own files as '@/...'.
+      '@': fileURLToPath(
+        new URL('../packages/retend-web-devtools/source', import.meta.url)
+      ),
+    },
+  },
   test: {
     watch: false,
     env: {

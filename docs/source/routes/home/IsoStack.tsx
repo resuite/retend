@@ -113,9 +113,9 @@ export function IsoStack() {
     >
       <g
         fill="none"
-        class="stroke-ink/50"
         stroke-width="1"
         stroke-dasharray="3 4"
+        class="stroke-ink/50"
       >
         {For(guides, ([x1, y1, x2, y2]) => (
           <line x1={x1} y1={y1} x2={x2} y2={y2} />
@@ -136,7 +136,7 @@ export function IsoStack() {
       ))}
 
       <IsoBox box={core}>
-        <g class="stroke-ink" stroke-width="1.25">
+        <g stroke-width="1.25" class="stroke-ink">
           {For(graphEdges, ([x1, y1, x2, y2]) => (
             <line x1={x1} y1={y1} x2={x2} y2={y2} />
           ))}
@@ -166,8 +166,8 @@ export function IsoStack() {
             y1={callout.y}
             x2={callout.x + 70}
             y2={callout.y}
-            class="stroke-ink"
             stroke-width="1"
+            class="stroke-ink"
           />
           <circle cx={callout.x + 8} cy={callout.y} r="2.5" class="fill-ink" />
           <text
@@ -197,10 +197,10 @@ function IsoBox(props: IsoBoxProps) {
 
   return (
     <g
-      class="stroke-ink"
       stroke-width="1.25"
       stroke-linejoin="round"
       stroke-dasharray={dash}
+      class="stroke-ink"
     >
       <polygon points={faces.left} class="fill-sunken" />
       <polygon points={faces.right} class="fill-paper" />

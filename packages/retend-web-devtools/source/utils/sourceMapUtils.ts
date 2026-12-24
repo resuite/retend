@@ -4,8 +4,9 @@ import type { ComponentTreeNode } from '@/core/devtools-renderer';
 
 const IDENTIFIER_START = /[A-Za-z_$]/;
 const IDENTIFIER_PART = /[A-Za-z0-9_$.]/;
+// The JSON may name its charset: data:application/json;charset=utf-8;base64,
 const SOURCE_MAP_COMMENT =
-  /\/\/# sourceMappingURL=data:application\/json;base64,(.+)$/m;
+  /\/\/# sourceMappingURL=data:application\/json(?:;[\w-]+=[\w-]+)*;base64,([A-Za-z0-9+/=]+)/;
 
 function extractIdentifierAt(
   source: string,
@@ -47,7 +48,11 @@ function extractOriginalSource(transformedText: string): string | null {
   if (!match) return null;
 
   try {
-    const decoded = atob(match[1]);
+    // atob gives one character per byte; the map is UTF-8.
+    const bytes = Uint8Array.from(atob(match[1]), (character) =>
+      character.charCodeAt(0)
+    );
+    const decoded = new TextDecoder().decode(bytes);
     const sourceMap: Record<string, unknown> = JSON.parse(decoded);
     const sourcesContent = sourceMap.sourcesContent;
     if (!Array.isArray(sourcesContent)) return null;
@@ -68,6 +73,8 @@ async function fetchOriginalSource(
 
   try {
     const response = await fetch(fileName);
+    // An error page is not the source; leave it uncached to try again.
+    if (!response.ok) return null;
     const text = await response.text();
 
     const original = extractOriginalSource(text) ?? text;

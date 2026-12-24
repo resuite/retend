@@ -220,6 +220,112 @@ const runTests = () => {
     item.set({ type: 'Separator' });
     expect(getTextContent(result)).toBe('Separator');
   });
+
+  it('should ignore a promise that settles after a newer value', async () => {
+    const renderer = getActiveRenderer();
+    let resolveSlow!: (value: string) => void;
+    const slow = new Promise<string>((resolve) => {
+      resolveSlow = resolve;
+    });
+    const cell = Cell.source<Promise<string> | string>(slow);
+    const App = () => (
+      <div>
+        {Switch(cell, {
+          fresh: () => <span>fresh</span>,
+          stale: () => <span>stale</span>,
+        })}
+      </div>
+    );
+    const result = renderer.render(App) as NodeLike;
+
+    cell.set('fresh');
+    expect(getTextContent(result)).toBe('fresh');
+
+    resolveSlow('stale');
+    await slow;
+    expect(getTextContent(result)).toBe('fresh');
+  });
+
+  it('should render the default case when OnProperty is given null', () => {
+    const renderer = getActiveRenderer();
+    const user = Cell.source<{ role: string } | null>(null);
+    const App = () => (
+      <div>
+        {Switch.OnProperty(
+          user,
+          'role',
+          { admin: () => <span>Admin</span> },
+          () => (
+            <span>None</span>
+          )
+        )}
+      </div>
+    );
+    const result = renderer.render(App) as NodeLike;
+    expect(getTextContent(result)).toBe('None');
+
+    user.set({ role: 'admin' });
+    expect(getTextContent(result)).toBe('Admin');
+
+    user.set(null);
+    expect(getTextContent(result)).toBe('None');
+  });
+
+  it('should not treat inherited object properties as cases', () => {
+    const renderer = getActiveRenderer();
+    const route = Cell.source('toString');
+    const App = () => (
+      <div>
+        {Switch(route, { home: () => <span>Home</span> }, () => (
+          <span>404</span>
+        ))}
+        {Switch('constructor', { home: () => <span>Home</span> }, () => (
+          <span>404</span>
+        ))}
+      </div>
+    );
+    const result = renderer.render(App) as NodeLike;
+    expect(getTextContent(result)).toBe('404404');
+
+    route.set('home');
+    expect(getTextContent(result)).toBe('Home404');
+  });
+  it('should call a reactive case without arguments, and the default with the value', () => {
+    const renderer = getActiveRenderer();
+    function HomeView(props = { title: 'Home' }) {
+      return <h1>{props.title}</h1>;
+    }
+    const route = Cell.source('home');
+    const App = () => (
+      <div>
+        {Switch(route, { home: HomeView }, (value) => (
+          <span>{value}</span>
+        ))}
+      </div>
+    );
+    const result = renderer.render(App) as NodeLike;
+    expect(getTextContent(result)).toBe('Home');
+
+    route.set('about');
+    expect(getTextContent(result)).toBe('about');
+
+    route.set('home');
+    expect(getTextContent(result)).toBe('Home');
+  });
+
+  it('should pass the object to a reactive OnProperty case', () => {
+    const renderer = getActiveRenderer();
+    const user = Cell.source({ role: 'admin', name: 'Ada' });
+    const App = () => (
+      <div>
+        {Switch.OnProperty(user, 'role', {
+          admin: (current) => <span>{current.name}</span>,
+        })}
+      </div>
+    );
+    const result = renderer.render(App) as NodeLike;
+    expect(getTextContent(result)).toBe('Ada');
+  });
 };
 
 describe('Switch', () => {

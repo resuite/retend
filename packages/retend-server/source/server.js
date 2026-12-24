@@ -13,7 +13,7 @@ import { promises as fs } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { addMetaListener } from './meta.js';
-import { renderToString } from './render-to-string.js';
+import { escapeHTML, renderToString } from './render-to-string.js';
 
 export class OutputArtifact {}
 export class HtmlOutputArtifact extends OutputArtifact {
@@ -29,6 +29,13 @@ export class HtmlOutputArtifact extends OutputArtifact {
     this.stringify = stringify;
   }
 }
+
+/**
+ * A page that only redirects to another. A rendered page of the same name
+ * takes its place.
+ * @internal
+ */
+export class RedirectPageArtifact extends HtmlOutputArtifact {}
 
 export class RedirectOutputArtifact extends OutputArtifact {
   /**
@@ -106,6 +113,11 @@ async function renderPath(options) {
       const currentRoute = router.getCurrentRoute();
 
       addMetaListener(router, document);
+      /** @type {string[]} */
+      const routeErrors = [];
+      router.addEventListener('routeerror', (event) => {
+        routeErrors.push(event.error.message);
+      });
 
       const appElement = document.querySelector(rootSelector);
       if (!appElement) {
@@ -141,7 +153,12 @@ async function renderPath(options) {
       }
 
       const finalPath = currentRoute.get().fullPath;
-      const name = `${finalPath.replace(/^\//, '') || 'index'}.html`;
+      // Nothing was loaded: writing the empty page would replace index.html.
+      if (!finalPath) {
+        const reason = routeErrors.length ? ` ${routeErrors.join(' ')}` : '';
+        throw new Error(`Could not build the page for ${path}.${reason}`);
+      }
+      const name = htmlFileName(finalPath);
 
       const stringify = () => {
         const contents = `<!DOCTYPE html>${renderToString(document, window)}`;
@@ -150,7 +167,7 @@ async function renderPath(options) {
       };
 
       outputs.push(new HtmlOutputArtifact(name, window, stringify));
-      if (path === finalPath || skipRedirects) return;
+      if (skipRedirects || urlOf(path).href === urlOf(finalPath).href) return;
 
       // Add redirect to both HTML and _redirects file
       const redirectContent = generateRedirectHtmlContent(finalPath);
@@ -165,14 +182,9 @@ async function renderPath(options) {
         new RedirectOutputArtifact('_redirects', `${redirectEntry}\n`)
       );
 
-      const normalizedPath = path === '/' ? '' : path.slice(1, -1);
-      const redirectFileName = path.endsWith('/')
-        ? `${normalizedPath ? `${normalizedPath}/` : ''}index.html`
-        : `${path.replace(/^\/+/, '')}.html`;
-
       outputs.push(
-        new HtmlOutputArtifact(
-          redirectFileName,
+        new RedirectPageArtifact(
+          htmlFileName(path),
           redirectWindow,
           () => redirectContent
         )
@@ -230,7 +242,39 @@ function createVNodeFromParsedNode(node, window) {
     return document.createTextNode(node.data);
   }
   if (node instanceof Comment) return document.createComment(node.data);
-  return window.document.createMarkupNode(String(node));
+  // What is left is the doctype, which is written again in front of every
+  // page.
+  return null;
+}
+
+/** @param {string} path */
+function urlOf(path) {
+  return new URL(`http://localhost${path}`);
+}
+
+/**
+ * The HTML file a path is built into: `/` and `/docs/` into an `index.html`,
+ * `/about` into `about.html`. The query and hash are not part of it. File
+ * names are not percent-encoded, as servers look a decoded path up.
+ *
+ * @param {string} path
+ */
+function htmlFileName(path) {
+  const name = decodeURI(urlOf(path).pathname.slice(1));
+  if (name === '' || name.endsWith('/')) return `${name}index.html`;
+  return `${name}.html`;
+}
+
+/**
+ * The URL of the file a path is built into, keeping its query and hash:
+ * `/about?tab=1` is `/about.html?tab=1`, and `/` stays `/`.
+ *
+ * @param {string} path
+ */
+function builtFileUrl(path) {
+  const { pathname, search, hash } = urlOf(path);
+  const extension = pathname.endsWith('/') ? '' : '.html';
+  return `${pathname}${extension}${search}${hash}`;
 }
 
 /**
@@ -238,14 +282,15 @@ function createVNodeFromParsedNode(node, window) {
  * @returns {string}
  */
 function generateRedirectHtmlContent(finalPath) {
+  const url = escapeHTML(builtFileUrl(finalPath));
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta http-equiv="refresh" content="0; url=${finalPath}.html">
+    <meta http-equiv="refresh" content="0; url=${url}">
     <title>Redirecting...</title>
 </head>
 <body>
-    <p>Redirecting to <a href="${finalPath}.html">${finalPath}</a></p>
+    <p>Redirecting to <a href="${url}">${escapeHTML(finalPath)}</a></p>
 </body>
 </html>`;
 }

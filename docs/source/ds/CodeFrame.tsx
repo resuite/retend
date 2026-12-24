@@ -50,8 +50,8 @@ export function CodeFrame(props: CodeFrameProps) {
       <div class="relative">
         <button
           type="button"
-          onClick={handleCopy}
           class="border-line bg-raised text-caption text-ink-soft hover:text-ink focus-visible:outline-accent absolute top-2 right-2 z-10 rounded-md border px-2 py-1 font-medium focus-visible:outline-2"
+          onClick={handleCopy}
         >
           <span aria-live="polite">{copyLabel}</span>
         </button>

@@ -1,4 +1,9 @@
-const loader = new URL('./rspack-loader.cjs', import.meta.url).pathname;
+// @ts-expect-error: retend-web has no Node.js types; this plugin runs in Node.
+import { fileURLToPath } from 'node:url';
+
+// A URL's pathname keeps spaces percent-encoded and has a leading slash before
+// Windows drive letters; the loader needs a file system path.
+const loader = fileURLToPath(new URL('./rspack-loader.cjs', import.meta.url));
 
 /**
  * Minimal compiler shape used by the Retend Rspack plugin.

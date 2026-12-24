@@ -3,6 +3,7 @@ import type { DOMRenderer } from 'retend-web';
 import {
   Await,
   Cell,
+  For,
   If,
   Switch,
   createScope,
@@ -159,6 +160,12 @@ describe('Unique', () => {
 
         show.set(true);
         await runPendingSetupEffects();
+        // onEnd needs a few animation frames, which a busy headless browser
+        // can be slow to produce, so wait for it instead of a fixed time.
+        await vi.waitFor(() => expect(onEnd).toHaveBeenCalledTimes(1), {
+          timeout: 2000,
+        });
+        // Still exactly once each after a moment longer.
         await timeout(50);
 
         expect(onStart).toHaveBeenCalledTimes(1);
@@ -2118,6 +2125,151 @@ describe('Unique', () => {
 
       expect(cleanupFn).toHaveBeenCalledTimes(1);
       body.replaceChildren();
+    });
+
+    it('should dispose when its last location is removed from a For', async () => {
+      const cleanupFn = vi.fn();
+      const Item = createUnique<{ id: string }>(() => {
+        onSetup(() => cleanupFn);
+        return <div>Item</div>;
+      });
+
+      const ids = Cell.source([crypto.randomUUID()]);
+      const app = render(
+        <div>
+          {For(ids, (id) => (
+            <Item id={id} />
+          ))}
+        </div>
+      );
+      window.document.body.append(app);
+      await runPendingSetupEffects();
+      expect(cleanupFn).not.toHaveBeenCalled();
+
+      // Nothing new is shown in its place, so nothing is activated.
+      ids.set([]);
+      await timeout(20);
+
+      expect(cleanupFn).toHaveBeenCalledTimes(1);
+      window.document.body.replaceChildren();
+    });
+
+    it('should dispose a nested Unique when the Unique around it is removed', async () => {
+      const cleanupFn = vi.fn();
+      const Inner = createUnique(() => {
+        onSetup(() => cleanupFn);
+        return <span>Inner</span>;
+      });
+      const Outer = createUnique(() => (
+        <div>
+          <Inner />
+        </div>
+      ));
+
+      const show = Cell.source(true);
+      const app = render(
+        <div>
+          {If(show, () => (
+            <Outer />
+          ))}
+        </div>
+      );
+      window.document.body.append(app);
+      await runPendingSetupEffects();
+      expect(cleanupFn).not.toHaveBeenCalled();
+
+      show.set(false);
+      await timeout(20);
+
+      expect(cleanupFn).toHaveBeenCalledTimes(1);
+      window.document.body.replaceChildren();
+    });
+
+    it('should drop an onMove callback whose branch was removed before setup', async () => {
+      let moveCalls = 0;
+      const showSub = Cell.source(true);
+      const Box = createUnique(() => (
+        <div>
+          {If(showSub, () => {
+            onMove(() => {
+              moveCalls++;
+            });
+            return <span>sub</span>;
+          })}
+        </div>
+      ));
+
+      const slot = Cell.source<'a' | 'b'>('a');
+      const app = render(
+        <div>
+          {If(
+            Cell.derived(() => slot.get() === 'a'),
+            () => (
+              <Box />
+            )
+          )}
+          {If(
+            Cell.derived(() => slot.get() === 'b'),
+            () => (
+              <Box />
+            )
+          )}
+        </div>
+      );
+      window.document.body.append(app);
+      // The branch goes away before its setup effects have run.
+      showSub.set(false);
+      await runPendingSetupEffects();
+
+      slot.set('b');
+      await timeout(20);
+
+      expect(moveCalls).toBe(0);
+      window.document.body.replaceChildren();
+    });
+
+    it('should keep its current props until it moves into a pending Await', async () => {
+      const Label = createUnique<{ text: string }>((props) => (
+        <span>{Cell.derived(() => props.get().text)}</span>
+      ));
+      let resolve!: (value: string) => void;
+      const data = Cell.derivedAsync(
+        () =>
+          new Promise<string>((done) => {
+            resolve = done;
+          })
+      );
+      const showSecond = Cell.source(false);
+
+      const app = render(
+        <div>
+          <section>
+            <Label text="first" />
+          </section>
+          <article>
+            {If(showSecond, () => (
+              <Await fallback={<span>loading</span>}>
+                <Label text="second" />
+                <span>{data}</span>
+              </Await>
+            ))}
+          </article>
+        </div>
+      );
+      window.document.body.append(app);
+      await runPendingSetupEffects();
+      const section = app.querySelector('section')!;
+      const article = app.querySelector('article')!;
+      expect(getTextContent(section)).toBe('first');
+
+      showSecond.set(true);
+      // Still waiting for the Await: the instance has not moved yet.
+      expect(getTextContent(section)).toBe('first');
+
+      resolve('!');
+      await timeout(20);
+      expect(getTextContent(article)).toBe('second!');
+      window.document.body.replaceChildren();
     });
 
     it('should pass props as a reactive Cell', async () => {

@@ -28,7 +28,7 @@ export class Block {
     const { fileData, kind, props, tagOrFn } = this;
 
     if (kind === 2) {
-      if (!('ref' in props && props.ref instanceof SourceCell)) {
+      if (!(props?.ref instanceof SourceCell)) {
         const group = renderer.createGroup();
         const children = createNodesFromTemplate(props?.children, renderer);
         linkNodes(group, children, renderer);
@@ -48,14 +48,18 @@ export class Block {
       );
     }
 
+    // A template can be instantiated any number of times (rendered twice, or
+    // remounted by an If), and renderers rewrite the props they are given
+    // (createContainer wraps `children`, for one). Each instantiation works on
+    // its own copy so the template keeps its original, reactive children.
+    const ownProps = { ...props };
     const tagname = /** @type {string} */ (tagOrFn);
-    let container = renderer.createContainer(tagname, props);
-    const children = createNodesFromTemplate(props.children, renderer);
-    props.children = children;
+    let container = renderer.createContainer(tagname, ownProps);
+    const children = createNodesFromTemplate(ownProps.children, renderer);
 
-    for (const key in props) {
+    for (const key in ownProps) {
       if (key === 'children') continue;
-      const value = props[key];
+      const value = ownProps[key];
       if (value instanceof AsyncCell) useAwait()?.waitUntil(value);
       container = renderer.setProperty(container, key, value);
     }

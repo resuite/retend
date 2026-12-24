@@ -72,6 +72,8 @@ export function renderToString(template, window, mode) {
     }
 
     if (template.nodeType === window.Node.COMMENT_NODE) {
+      // A comment inside a text-only element would be read as its text.
+      if (mode) return '';
       return `<!--${escapeHTML(template.textContent ?? '')}-->`;
     }
 
@@ -108,7 +110,8 @@ export function renderToString(template, window, mode) {
           text += renderToString(template.shadowRoot, window);
         }
 
-        text += renderChildren(template.childNodes, window, childMode);
+        const content = renderChildren(template.childNodes, window, childMode);
+        text += childMode === 'raw' ? escapeRawText(content) : content;
 
         text += `</${tagName}>`;
       } else {
@@ -178,11 +181,27 @@ function flattenChildren(children, window) {
 }
 
 /**
+ * Keeps the text of a `<script>` or `<style>` inside its element. An end tag
+ * would close it early, and a `<script` tag after a `<!--` would keep the real
+ * end tag from closing it. The escapes mean the same as what they replace in
+ * JavaScript strings, regular expressions, JSON and CSS.
+ *
+ * @param {string} text The whole text of the element: a tag can be split over
+ * several text nodes.
+ * @returns {string}
+ */
+function escapeRawText(text) {
+  return text
+    .replace(/<\/(script|style)/gi, '<\\/$1')
+    .replace(/<(script[\s/>])/gi, '\\u003C$1');
+}
+
+/**
  * Escapes HTML special characters to prevent XSS and maintain correct rendering
  * @param {*} str
  * @returns {string}
  */
-function escapeHTML(str) {
+export function escapeHTML(str) {
   return String(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

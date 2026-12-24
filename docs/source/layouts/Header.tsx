@@ -12,9 +12,9 @@ export function Header() {
       <div class="mx-auto flex w-full max-w-300 items-center justify-between gap-6 px-5 sm:px-8 md:px-10">
         <div class="flex items-center gap-3">
           <Link
-            class="text-ink flex items-center gap-2.5 text-[1.1875rem] tracking-[-0.02em]"
             href="/"
             aria-label="Retend home"
+            class="text-ink flex items-center gap-2.5 text-[1.1875rem] tracking-[-0.02em]"
           >
             <img src={iconUrl} alt="" class="h-6 w-6" />
             retend
@@ -23,8 +23,8 @@ export function Header() {
             href="https://github.com/resuite/retend/releases"
             target="_blank"
             rel="noreferrer"
-            class="border-line text-caption text-ink-soft hover:border-line-strong hover:text-ink hidden rounded-full border px-2 py-0.5 font-mono transition-colors sm:inline-block"
             aria-label={`v${pkg.version} release notes`}
+            class="border-line text-caption text-ink-soft hover:border-line-strong hover:text-ink hidden rounded-full border px-2 py-0.5 font-mono transition-colors sm:inline-block"
           >
             v{pkg.version}
           </a>

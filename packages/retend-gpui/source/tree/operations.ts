@@ -15,14 +15,26 @@ function detachNode(node: GpuiNode, moving = false): void {
   if (!moving) node.renderer?.moveNode(node, parent, null, 0);
 }
 
+/**
+ * The nodes to insert for some content, with groups replaced by their
+ * children. A node given more than once goes in once, at its last place, as
+ * the DOM does.
+ */
 function flattenContent(input: readonly GpuiNode[]): GpuiNode[] {
+  const nodes = flattenGroups(input);
+  const last = new Map<GpuiNode, number>();
+  nodes.forEach((node, index) => last.set(node, index));
+  return nodes.filter((node, index) => last.get(node) === index);
+}
+
+function flattenGroups(input: readonly GpuiNode[]): GpuiNode[] {
   const nodes: GpuiNode[] = [];
   for (const node of input) {
     if (node instanceof GpuiGroup) {
       detachNode(node);
       const children = node.children.splice(0);
       for (const child of children) child.parent = null;
-      nodes.push(...flattenContent(children));
+      nodes.push(...flattenGroups(children));
     } else nodes.push(node);
   }
   return nodes;

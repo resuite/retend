@@ -200,4 +200,25 @@ describe('Router Middlewares', () => {
     expect(params.get('id')).toBe('123');
     expect(query.get('tab')).toBe('profile');
   });
+
+  it('should run middlewares once for the target of a middleware redirect', async () => {
+    const seen: string[] = [];
+    const auth = defineRouterMiddleware(({ to }) => {
+      if (to.fullPath === '/private') return redirect('/login');
+    });
+    const logger = defineRouterMiddleware(({ to }) => {
+      seen.push(to.fullPath);
+    });
+    const router = new Router({
+      routes: defineRoutes([
+        { path: '/private', component: () => 'Private' },
+        { path: '/login', component: () => 'Login' },
+      ]),
+      middlewares: [auth, logger],
+    });
+
+    await router.navigate('/private');
+    expect(router.getCurrentRoute().get().fullPath).toBe('/login');
+    expect(seen).toEqual(['/login']);
+  });
 });

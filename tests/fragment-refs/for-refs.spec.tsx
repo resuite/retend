@@ -3,7 +3,13 @@ import type { JSX } from 'retend/jsx-runtime';
 import { Cell, For, Fragment, If, getActiveRenderer } from 'retend';
 import { describe, expect, it } from 'vitest';
 
-import { browserSetup, textOf, vDomSetup, type NodeLike } from '../setup.tsx';
+import {
+  browserSetup,
+  textOf,
+  timeout,
+  vDomSetup,
+  type NodeLike,
+} from '../setup.tsx';
 
 const runTests = () => {
   it('should expose static For items in document order alongside siblings', () => {
@@ -420,6 +426,35 @@ const runTests = () => {
 
     items.set([]);
     expect(ref.get()).toEqual([]);
+  });
+  it('should not expose the group of an async For while it is pending', async () => {
+    const renderer = getActiveRenderer();
+    const ref = Cell.source<HTMLElement[] | null>(null);
+    let resolve!: (value: string[]) => void;
+    const list = Cell.derivedAsync(
+      () =>
+        new Promise<string[]>((done) => {
+          resolve = done;
+        })
+    );
+
+    const App = () => (
+      <Fragment ref={ref}>
+        {For(list, (item) => (
+          <span>{item}</span>
+        ))}
+      </Fragment>
+    );
+
+    renderer.render(<App />);
+    expect(ref.get()).toEqual([]);
+
+    resolve(['x', 'y']);
+    await timeout(10);
+    expect(ref.get()!.map((node) => textOf(node as NodeLike))).toEqual([
+      'x',
+      'y',
+    ]);
   });
 };
 

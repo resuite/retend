@@ -95,7 +95,7 @@ export class VDOMRenderer {
    * @param {VDom.VNode[]} newContent
    */
   write(segment, newContent) {
-    return Ops.write(segment, newContent);
+    return Ops.write(segment, newContent, this);
   }
 
   /**
@@ -135,12 +135,7 @@ export class VDOMRenderer {
    * @param {VDom.VNode | VDom.VNode[]} childNode
    */
   append(parentNode, childNode) {
-    const shadowRoot = Ops.appendShadowRoot(parentNode, childNode, this);
-    if (shadowRoot) return shadowRoot;
-
-    parentNode.append(...[childNode].flat().filter(Boolean));
-
-    return parentNode;
+    return Ops.append(parentNode, childNode, this);
   }
 
   /**

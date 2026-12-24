@@ -1,12 +1,20 @@
 /// <reference types="vite/client" />
 /** @import { SourceCell, ForOptions } from 'retend' */
 /** @import { JSX } from 'retend/jsx-runtime' */
+/** @import { DOMRenderer } from 'retend-web' */
 
-import { Cell, For, getActiveRenderer } from 'retend';
+import {
+  AsyncCell,
+  Cell,
+  For,
+  getActiveRenderer,
+  latestOnly,
+  useAwait,
+} from 'retend';
+import { writeStaticStyle } from 'retend-web/dom-ops';
 
 import { useDerivedValue } from '../hooks/use-derived-value.js';
 
-let stylesAdded = false;
 const FLUID_LIST_STYLES = `
 .retendFluidList {
   --factor: calc(100% + var(--gap));
@@ -55,6 +63,7 @@ const FLUID_LIST_STYLES = `
  * @typedef AnimatedListElementProps
  *
  * @property {string} [_lastTranslate]
+ * @property {boolean} [_held]
  * @property {EffectTiming} [_lastTiming]
  * @property {Animation} [_restoredAnimation]
  * @property {Cell<number>} [_currentIndex]
@@ -98,8 +107,9 @@ const FLUID_LIST_STYLES = `
  * @property {JSX.ValueOrCell<string>} [staggeredDelay]
  * A string representing the delay applied to the transition of each list item, creating a staggered animation effect.  The delay is applied sequentially to each item in the list.
  *
- * @property {Cell<U[]>} items
+ * @property {Cell<U[]> | AsyncCell<U[]>} items
  * A `Cell` containing the array of data items to be rendered in the list. The `FluidList` component observes this `Cell` and automatically updates the list when the array changes.
+ * An async cell (`Cell.derivedAsync`) works too: the list is empty until it first loads, keeps showing the current items while a new list loads, and an enclosing `Await` waits for it.
  *
  * @property {JSX.ValueOrCell<string>} [itemHeight]
  * A string representing the fixed height of each list item. If not provided, the height will be determined by the content of the item.  This value should include a CSS unit (e.g., `'50px'`, `'2em'`, `'10vh'`).
@@ -190,19 +200,11 @@ export function FluidList(props) {
   // is not required. The styles are added in the render path of the component (as opposed
   // to in the onConnected callback of the observer) so that they can be inlined in the HTML
   // during SSR.
-  if (!stylesAdded) {
-    stylesAdded = true;
-    /** @type {{ host: Window }} */
-    const renderer = getActiveRenderer();
-    const { host: window } = renderer;
-    const document = window.document;
-    const fluidStyles = document.createElement('style');
-    fluidStyles.innerHTML = FLUID_LIST_STYLES;
-    document.head.append(fluidStyles);
-  }
+  const renderer = /** @type {DOMRenderer} */ (getActiveRenderer());
+  writeStaticStyle('retend-fluid-list-styles', FLUID_LIST_STYLES, renderer);
   const {
     ref = Cell.source(null),
-    items,
+    items: itemsProp,
     itemKey,
     itemHeight: itemHeightProp,
     itemWidth: itemWidthProp,
@@ -218,6 +220,7 @@ export function FluidList(props) {
     ...rest
   } = props;
 
+  const items = useResolvedList(itemsProp);
   const manager = new AnimationSessionManager();
   const nextTranslate =
     'calc(var(--list-item-col) * var(--factor)) calc(var(--list-item-row) * var(--factor))';
@@ -241,8 +244,9 @@ export function FluidList(props) {
       return 1;
     }
     const maxRowsValue = maxRows.get();
+    // At least one row, even when the list is empty.
     if (maxRowsValue) {
-      return Math.min(maxRowsValue, len.get());
+      return Math.max(Math.min(maxRowsValue, len.get()), 1);
     }
     return Math.max(len.get(), 1);
   });
@@ -257,8 +261,9 @@ export function FluidList(props) {
       return 1;
     }
     const maxColsValue = maxCols.get();
+    // At least one column, even when the list is empty.
     if (maxColsValue) {
-      return Math.min(maxColsValue, len.get());
+      return Math.max(Math.min(maxColsValue, len.get()), 1);
     }
     return Math.max(len.get(), 1);
   });
@@ -403,9 +408,11 @@ export function FluidList(props) {
           const el = /** @type {AnimatedListElement} */ (
             animation.effect.target
           );
-          el._lastTranslate = undefined;
-          el._restoredAnimation = undefined;
-          el._lastTiming = undefined;
+          // A newer change may already have given the element another
+          // animation, so only its own is forgotten here.
+          if (el._restoredAnimation === animation) {
+            el._restoredAnimation = undefined;
+          }
           if (el._previousIndex && el._currentIndex) {
             el._previousIndex.set(el._currentIndex.get());
           }
@@ -416,19 +423,25 @@ export function FluidList(props) {
 
   const beforeDomUpdates = () => manager.startNewSession();
 
+  // Whether items are still moving from an earlier change.
   let animationIsAlreadyRunning = false;
-  // Run only for interrupted animation sessions and moved nodes.
+  // Run only for interrupted animation sessions and moved nodes: a node that
+  // is moved in the DOM loses its running transition, so where it was is
+  // saved here and it is animated on from there after the update.
   /** @param {ChildNode[]} nodes */
   const onBeforeNodesMove = async (nodes) => {
     if (!animationIsAlreadyRunning) return;
-    animationIsAlreadyRunning = true;
     for (const child of nodes) {
       if (!(child instanceof HTMLElement)) continue;
       const el = /** @type {AnimatedListElement} */ (child);
       if (el._restoredAnimation) el._restoredAnimation.commitStyles();
       el._lastTranslate = getComputedStyle(child).translate;
       el._lastTiming = el.getAnimations()[0]?.effect?.getComputedTiming();
-      if (el._restoredAnimation) el.style.removeProperty('translate');
+      el._restoredAnimation?.cancel();
+      // Held where it is until it is animated on, so it does not show at its
+      // new place for a frame.
+      el.style.translate = el._lastTranslate;
+      el._held = true;
     }
   };
 
@@ -440,6 +453,7 @@ export function FluidList(props) {
     }
 
     const sessionId = manager.activeSessionId;
+    animationIsAlreadyRunning = true;
     requestAnimationFrame(async () => {
       const list = ref.get();
       if (!list) return;
@@ -454,7 +468,10 @@ export function FluidList(props) {
           fallbackTiming = animations[0]?.effect?.getComputedTiming();
         }
         const el = /** @type {AnimatedListElement} */ (child);
-        if (!el._lastTranslate) continue;
+        if (!el._lastTranslate) {
+          releaseHold(el);
+          continue;
+        }
         const timing = el._lastTiming ?? fallbackTiming;
         const keyframes = [
           { translate: el._lastTranslate },
@@ -462,6 +479,10 @@ export function FluidList(props) {
         ];
 
         el._restoredAnimation = el.animate(keyframes, timing);
+        // Used once: a later change saves its own starting point.
+        el._lastTranslate = undefined;
+        el._lastTiming = undefined;
+        releaseHold(el);
       }
 
       requestAnimationFrame(async () => {
@@ -508,6 +529,40 @@ export function FluidList(props) {
       })}
     </ul>
   );
+}
+
+/**
+ * The list as a plain cell. An async cell is followed: each list it loads
+ * replaces the last, unless a newer one was asked for in the meantime, and
+ * until the first one loads the list is empty.
+ *
+ * @template T
+ * @param {Cell<T[]> | AsyncCell<T[]>} list
+ * @returns {Cell<T[]>}
+ */
+function useResolvedList(list) {
+  if (!(list instanceof AsyncCell)) return list;
+  // Lets an enclosing Await, and server rendering, wait for the first list.
+  useAwait()?.waitUntil(list);
+  /** @type {SourceCell<T[]>} */
+  const resolved = Cell.source(/** @type {T[]} */ ([]));
+  /** @type {(value: T[] | Promise<T[]>) => void} */
+  const follow = latestOnly((/** @type {T[]} */ next) => resolved.set(next));
+  list.listen(follow);
+  follow(list.get());
+  return resolved;
+}
+
+/**
+ * Lets go of the place a moved item was held at while it waited for its
+ * animation.
+ *
+ * @param {AnimatedListElement} el
+ */
+function releaseHold(el) {
+  if (!el._held) return;
+  el._held = false;
+  el.style.removeProperty('translate');
 }
 
 class AnimationSessionManager {

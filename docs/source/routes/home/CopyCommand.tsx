@@ -37,8 +37,8 @@ export function CopyCommand(props: CopyCommandProps) {
       </code>
       <button
         type="button"
-        onClick={copy}
         class="text-caption h-8 shrink-0 rounded-full bg-[#1c1917] px-3.5 text-white hover:bg-[#1c1917]/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1c1917]"
+        onClick={copy}
       >
         <span aria-live="polite">{label}</span>
       </button>

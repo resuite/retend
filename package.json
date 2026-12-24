@@ -19,9 +19,10 @@
     "experiments/*"
   ],
   "scripts": {
-    "test": "pnpm --filter retend-test-suite exec vitest run && pnpm --filter retend-oxlint-plugin run test",
+    "test": "pnpm --filter retend-test-suite exec vitest run && pnpm run test:packages",
+    "test:packages": "pnpm --filter retend-oxlint-plugin --filter retend-web --filter retend-server --filter retend-utils --filter retend-start run test",
     "test:watch": "pnpm --filter retend-test-suite exec vitest",
-    "test:ci": "pnpm --filter retend-test-suite exec vitest run --reporter=verbose && pnpm --filter retend-oxlint-plugin run test",
+    "test:ci": "pnpm --filter retend-test-suite exec vitest run --reporter=verbose && pnpm run test:packages",
     "release:check": "oxlint scripts/release && node --test scripts/release/*.test.mjs",
     "release:bump": "node scripts/release/version.mjs bump",
     "release:dry-run": "node scripts/release/publish.mjs --dry-run",
