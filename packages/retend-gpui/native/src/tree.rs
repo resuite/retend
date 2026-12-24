@@ -2544,6 +2544,40 @@ mod tests {
     }
 
     #[test]
+    fn pseudo_style_box_shadow_none_removes_the_base_shadow() {
+        let shadow = |value: &str| (PropertyId::BoxShadow, PropertyValue::String(value.into()));
+        let (mut tree, window, _) = setup();
+        let (property, value) = shadow("0 0 0 2px black");
+        tree.apply_commands(
+            window,
+            vec![
+                Command::CreateNode {
+                    id: 2,
+                    kind: ElementKind::Container,
+                },
+                style(2, property, value),
+                pseudo_style(2, StyleState::Hover, vec![shadow("none")]),
+            ],
+        )
+        .unwrap();
+
+        // The shadows that reach the painted GPUI element.
+        let painted = |tree: &NativeTree| {
+            let style = tree.nodes[&2].style.as_deref().unwrap();
+            let mut element = style.apply(gpui::div());
+            gpui::Styled::style(&mut element)
+                .box_shadow
+                .as_ref()
+                .map(Vec::len)
+        };
+        assert_eq!(painted(&tree), Some(1));
+        assert!(tree.set_hovered(window, 2, true));
+        assert_eq!(painted(&tree), Some(0));
+        assert!(tree.set_hovered(window, 2, false));
+        assert_eq!(painted(&tree), Some(1));
+    }
+
+    #[test]
     fn active_state_follows_the_styled_ancestor_path() {
         let (mut tree, window, root) = setup();
         tree.apply_commands(

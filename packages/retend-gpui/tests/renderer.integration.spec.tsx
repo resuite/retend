@@ -817,6 +817,32 @@ describe('Retend GPUI renderer on the Retend-owned native bridge', () => {
     expect(debugTree(renderer).poisoned).toBe(false);
   });
 
+  it('publishes boxShadow in base and pseudo styles through the native protocol', () => {
+    const renderer = createRenderer();
+    const target = renderer.createContainer('button');
+    const boxShadow = Cell.source('0 0 0 1px #d94a00, inset 0 1px 0 #ff7a1a');
+    const setStyle = vi.spyOn(renderer.host, 'setStyle');
+    const setPseudoStyle = vi.spyOn(renderer.host, 'setPseudoStyle');
+    renderer.setProperty(target, 'style', {
+      boxShadow,
+      hover: { boxShadow: 'none' },
+    });
+    expect(setStyle).toHaveBeenLastCalledWith(target.id, [
+      [PropertyId.BoxShadow, '0 0 0 1px #d94a00, inset 0 1px 0 #ff7a1a'],
+    ]);
+    expect(setPseudoStyle).toHaveBeenLastCalledWith(
+      target.id,
+      StyleState.Hover,
+      [[PropertyId.BoxShadow, 'none']]
+    );
+    boxShadow.set('0 1px 2px #0000000d');
+    renderer.flush();
+    expect(setStyle).toHaveBeenLastCalledWith(target.id, [
+      [PropertyId.BoxShadow, '0 1px 2px #0000000d'],
+    ]);
+    expect(debugTree(renderer).poisoned).toBe(false);
+  });
+
   it('serializes cursor and pointer targeting in reactive and pseudo styles', () => {
     const renderer = createRenderer();
     const element = renderer.createContainer('div');

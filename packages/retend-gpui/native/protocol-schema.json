@@ -124,7 +124,8 @@
     "Loop": 87,
     "Muted": 88,
     "Volume": 89,
-    "UserSelect": 90
+    "UserSelect": 90,
+    "BoxShadow": 91
   },
   "nativeEvents": {
     "Click": 1,

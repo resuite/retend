@@ -164,6 +164,7 @@ native_style! {
         border_width: f32 => BorderWidth(parse_nonnegative_number), border(gpui::px);
         border_color: u32 => BorderColor(parse_color), border_color(gpui::rgba);
         border_radius: f32 => BorderRadius(parse_nonnegative_number), rounded(gpui::px);
+        box_shadow: Vec<gpui::BoxShadow> => BoxShadow(parse_box_shadow), shadow(std::convert::identity);
         font_size: f32 => FontSize(parse_nonnegative_number), text_size(gpui::px);
         font_family: String => FontFamily(parse_string), font_family(std::convert::identity);
         font_weight: f32 => FontWeight(parse_font_weight), font_weight(gpui::FontWeight);
@@ -422,10 +423,13 @@ fn parse_nonnegative_length(value: &PropertyValue) -> Option<LengthValue> {
 }
 
 pub(crate) fn parse_color(value: &PropertyValue) -> Option<u32> {
-    let PropertyValue::String(value) = value else {
-        return None;
-    };
-    let value = value.trim();
+    match value {
+        PropertyValue::String(value) => parse_color_text(value.trim()),
+        _ => None,
+    }
+}
+
+fn parse_color_text(value: &str) -> Option<u32> {
     if let Some(hex) = value.strip_prefix('#') {
         return parse_hex_color(hex);
     }
@@ -608,6 +612,72 @@ fn parse_named_color(value: &str) -> Option<u32> {
     })
 }
 
+/// Parses CSS `box-shadow` text: `none`, or comma-separated shadows. Colors are
+/// required because `currentcolor`, the CSS default, is unsupported.
+fn parse_box_shadow(value: &PropertyValue) -> Option<Vec<gpui::BoxShadow>> {
+    let PropertyValue::String(value) = value else {
+        return None;
+    };
+    if value.trim_ascii().eq_ignore_ascii_case("none") {
+        return Some(Vec::new());
+    }
+    // The first CSS shadow is on top; GPUI paints its list bottom to top.
+    // Supported colors never contain commas.
+    value.split(',').rev().map(parse_shadow).collect()
+}
+
+fn parse_shadow(value: &str) -> Option<gpui::BoxShadow> {
+    let mut inset = false;
+    let mut color = None;
+    // Offset x, offset y, blur, spread.
+    let mut lengths = [0.0; 4];
+    let mut length_count = 0;
+    let mut lengths_ended = false;
+    for part in value.split_ascii_whitespace() {
+        if let Some(length) = parse_shadow_length(part) {
+            if lengths_ended {
+                return None;
+            }
+            *lengths.get_mut(length_count)? = length;
+            length_count += 1;
+            continue;
+        }
+        lengths_ended = length_count > 0;
+        if part.eq_ignore_ascii_case("inset") {
+            if std::mem::replace(&mut inset, true) {
+                return None;
+            }
+        } else if color.replace(parse_color_text(part)?).is_some() {
+            return None;
+        }
+    }
+    let [x, y, blur, spread] = lengths;
+    (length_count >= 2 && blur >= 0.0).then_some(gpui::BoxShadow {
+        color: gpui::rgba(color?).into(),
+        offset: gpui::point(gpui::px(x), gpui::px(y)),
+        // GPUI uses this as the Gaussian deviation, which CSS defines as half
+        // the blur radius.
+        blur_radius: gpui::px(blur / 2.0),
+        spread_radius: gpui::px(spread),
+        inset,
+    })
+}
+
+fn parse_shadow_length(value: &str) -> Option<f32> {
+    let (number, has_unit) = match value.split_at_checked(value.len().saturating_sub(2)) {
+        Some((number, unit)) if unit.eq_ignore_ascii_case("px") => (number, true),
+        _ => (value, false),
+    };
+    // Rust reads `1.` as a number; CSS does not.
+    if number.ends_with('.') {
+        return None;
+    }
+    number
+        .parse::<f32>()
+        .ok()
+        .filter(|number| number.is_finite() && (has_unit || *number == 0.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -745,6 +815,80 @@ mod tests {
             &PropertyValue::String("not-wrap".into()),
         );
         assert_eq!(style.flex_wrap, None);
+    }
+
+    /// Sets `value` over an existing shadow, so clearing is observable.
+    fn box_shadow(value: &str) -> Option<Vec<gpui::BoxShadow>> {
+        let mut style = NativeStyle {
+            box_shadow: Some(vec![shadow(0x000000ff, [9.0; 4], false)]),
+            ..Default::default()
+        };
+        assert!(style.set_property(PropertyId::BoxShadow, &PropertyValue::String(value.into())));
+        style.box_shadow
+    }
+
+    fn shadow(color: u32, lengths: [f32; 4], inset: bool) -> gpui::BoxShadow {
+        let [x, y, blur_radius, spread_radius] = lengths.map(gpui::px);
+        gpui::BoxShadow {
+            color: gpui::rgba(color).into(),
+            offset: gpui::point(x, y),
+            blur_radius,
+            spread_radius,
+            inset,
+        }
+    }
+
+    #[test]
+    fn box_shadow_converts_css_blur_and_stacking_to_gpui() {
+        // CSS blur is twice the Gaussian deviation GPUI expects, and the first
+        // CSS shadow is on top while GPUI paints its list bottom to top.
+        assert_eq!(
+            box_shadow("0 0 0 1px #d94a00, 0 2px 4px -1px #d94a0061, inset 0 1px 0 #ff7a1a"),
+            Some(vec![
+                shadow(0xff7a1aff, [0.0, 1.0, 0.0, 0.0], true),
+                shadow(0xd94a0061, [0.0, 2.0, 2.0, -1.0], false),
+                shadow(0xd94a00ff, [0.0, 0.0, 0.0, 1.0], false),
+            ])
+        );
+    }
+
+    #[test]
+    fn box_shadow_accepts_css_component_orders() {
+        let expected = Some(vec![shadow(0xff0000ff, [1.0, -2.0, 0.0, 0.0], true)]);
+        for value in [
+            "inset 1px -2px red",
+            "red 1px -2px inset",
+            "INSET RED 1PX -2PX",
+            "  1px   -2px  0  0  #f00  inset  ",
+        ] {
+            assert_eq!(box_shadow(value), expected, "box-shadow: {value}");
+        }
+    }
+
+    #[test]
+    fn box_shadow_none_overrides_and_invalid_text_clears() {
+        assert_eq!(box_shadow("none"), Some(vec![]));
+        for value in [
+            "",
+            "1px red",
+            "1px 1px 1px 1px 1px red",
+            "1px 1px",
+            "1px 1px -1px red",
+            "1px red 1px",
+            "1 1px red",
+            "1em 1px red",
+            "NaNpx 1px red",
+            "1.px 1px red",
+            "1px\u{a0}1px red",
+            "é 1px 1px red",
+            "1px 1px red blue",
+            "inset inset 1px 1px red",
+            "none, 1px 1px red",
+            "1px 1px red,",
+            "1px 1px red, 1px oops",
+        ] {
+            assert_eq!(box_shadow(value), None, "box-shadow: {value}");
+        }
     }
 
     #[test]

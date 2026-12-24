@@ -92,6 +92,22 @@ The whole `style` object can also be a Cell. Each new style value replaces the p
 | `borderWidth`     | number |
 | `borderColor`     | color  |
 | `borderRadius`    | number |
+| `boxShadow`       | string |
+
+`boxShadow` takes the same text as `box-shadow` in CSS, including `inset` and several shadows separated by commas. The first shadow is on top. `'none'` removes the shadow, for example in a pseudo-state.
+
+```tsx
+<button
+  style={{
+    boxShadow: '0 0 0 1px #d94a00, 0 2px 4px #d94a0061',
+    active: { boxShadow: 'inset 0 1px 2px #d94a0085' },
+  }}
+>
+  Save
+</button>
+```
+
+Lengths are in `px`, or `0`. Every shadow needs a color, written as a hex string or a named color. Shadows cannot be animated with transitions.
 
 ### Text
 

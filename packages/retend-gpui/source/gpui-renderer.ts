@@ -96,6 +96,10 @@ const POINTER_PROPERTY_RANGE = [
   PropertyId.Cursor,
   PropertyId.PointerEvents,
 ] as const;
+const LATER_STYLE_PROPERTY_RANGE = [
+  PropertyId.UserSelect,
+  PropertyId.BoxShadow,
+] as const;
 const IMAGE_PROPERTY_RANGE = [PropertyId.Alt, PropertyId.ObjectFit] as const;
 const AUDIO_PROPERTY_BY_KEY = {
   src: PropertyId.Src,
@@ -1232,7 +1236,7 @@ export class RetendGpuiRenderer implements Renderer<GpuiRenderingTypes> {
         propertyIdInRange(property, TRANSFORM_PROPERTY_RANGE) ??
         propertyIdInRange(property, TRANSITION_PROPERTY_RANGE) ??
         propertyIdInRange(property, POINTER_PROPERTY_RANGE) ??
-        (property === 'userSelect' ? PropertyId.UserSelect : undefined);
+        propertyIdInRange(property, LATER_STYLE_PROPERTY_RANGE);
       if (id === undefined) {
         throw new Error(`Unsupported Retend GPUI style property: ${property}.`);
       }

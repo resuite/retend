@@ -25,7 +25,8 @@ function jsxTypingProbe() {
         transitionProperty: ['width', 'opacity', 'backgroundColor'],
         transitionDuration: '.2s',
         transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
-        focused: { borderColor: '#000000' },
+        boxShadow: '0 1px 2px #0000000d',
+        focused: { borderColor: '#000000', boxShadow: 'none' },
       }}
     />
   );

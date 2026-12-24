@@ -315,6 +315,12 @@ export interface GpuiStyleDeclarations {
   borderWidth?: number;
   borderColor?: GpuiColor;
   borderRadius?: number;
+  /**
+   * CSS `box-shadow` text: `none`, or comma-separated shadows such as
+   * `0 1px 2px #0000000d, inset 0 1px 0 white`. Lengths are `px` or `0`, and
+   * every shadow needs a {@link GpuiColor}.
+   */
+  boxShadow?: string;
 
   fontSize?: number;
   fontFamily?: string;
