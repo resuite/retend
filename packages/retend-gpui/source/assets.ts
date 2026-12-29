@@ -21,21 +21,17 @@ export function setAssetBase(
   sourceRoot = root;
 }
 
-/**
- * Finds the file behind an imported or public asset path. Returns `null` for
- * anything that is not a root-relative path to an existing file.
- *
- * @internal
- */
-export function resolveAssetFile(source: string): string | null {
-  if (!source.startsWith('/')) return null;
-  // Vite serves files outside its root by their absolute path.
-  const candidates = source.startsWith('/@fs/')
-    ? [source.slice(process.platform === 'win32' ? 5 : 4)]
-    : [assetBase, sourceRoot].flatMap((directory) =>
-        directory ? [path.join(directory, source)] : []
-      );
-  return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
+/** Finds the file that a root-relative source names, if there is an asset base. */
+function assetPath(source: string): string | null {
+  if (!assetBase) return null;
+  const file = path.join(assetBase, source);
+  if (!sourceRoot || fs.existsSync(file)) return file;
+  // In development, an imported asset is a URL below the Vite root, or an
+  // absolute path if the file is outside of it.
+  const imported = source.startsWith('/@fs/')
+    ? source.slice(process.platform === 'win32' ? 5 : 4)
+    : path.join(sourceRoot, source);
+  return fs.existsSync(imported) ? imported : file;
 }
 
 /**
@@ -43,6 +39,6 @@ export function resolveAssetFile(source: string): string | null {
  * Remote, `data:`, and `file:` sources pass through unchanged.
  */
 export function resolveAssetSource(source: string): string {
-  if (!source.startsWith('/') || !assetBase) return source;
-  return pathToFileURL(path.join(assetBase, source)).href;
+  const file = source.startsWith('/') ? assetPath(source) : null;
+  return file ? pathToFileURL(file).href : source;
 }

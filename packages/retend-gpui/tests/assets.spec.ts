@@ -1,13 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { expect, it } from 'vitest';
 
-import {
-  resolveAssetFile,
-  resolveAssetSource,
-  setAssetBase,
-} from '../source/assets.js';
+import { resolveAssetSource, setAssetBase } from '../source/assets.js';
 
 it('passes remote, data, and file sources through unchanged', () => {
   setAssetBase('/tmp/resources');
@@ -45,7 +42,7 @@ it('leaves sources alone when no base is set or the path is relative', () => {
   expect(resolveAssetSource('relative.png')).toBe('relative.png');
 });
 
-it('finds the files behind public and imported assets', () => {
+it('finds public and imported assets in development', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'retend-gpui-assets-'));
   try {
     const imported = path.join(root, 'source', 'busy.svg');
@@ -55,15 +52,18 @@ it('finds the files behind public and imported assets', () => {
       fs.writeFileSync(file, '<svg/>');
     }
 
-    // Development imports are URLs below the Vite root, not the public one.
+    // Development imports are URLs below the Vite root, not the public one,
+    // or absolute paths for files outside of it.
+    const url = (file: string): string => pathToFileURL(file).href;
     setAssetBase(path.join(root, 'public'), root);
-    expect(resolveAssetFile('/idle.svg')).toBe(shared);
-    expect(resolveAssetFile('/source/busy.svg')).toBe(imported);
-    expect(resolveAssetFile('/missing.svg')).toBeNull();
-    expect(resolveAssetFile('./source/busy.svg')).toBeNull();
-
-    setAssetBase(path.join(root, 'public'));
-    expect(resolveAssetFile('/source/busy.svg')).toBeNull();
+    expect(resolveAssetSource('/idle.svg')).toBe(url(shared));
+    expect(resolveAssetSource('/source/busy.svg')).toBe(url(imported));
+    expect(resolveAssetSource(path.posix.join('/@fs/', imported))).toBe(
+      url(imported)
+    );
+    expect(resolveAssetSource('/missing.svg')).toBe(
+      url(path.join(root, 'public', 'missing.svg'))
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
