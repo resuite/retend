@@ -1,6 +1,13 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { expect, it } from 'vitest';
 
-import { resolveAssetSource, setAssetBase } from '../source/assets.js';
+import {
+  resolveAssetFile,
+  resolveAssetSource,
+  setAssetBase,
+} from '../source/assets.js';
 
 it('passes remote, data, and file sources through unchanged', () => {
   setAssetBase('/tmp/resources');
@@ -36,4 +43,28 @@ it('leaves sources alone when no base is set or the path is relative', () => {
 
   setAssetBase('/tmp/resources');
   expect(resolveAssetSource('relative.png')).toBe('relative.png');
+});
+
+it('finds the files behind public and imported assets', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'retend-gpui-assets-'));
+  try {
+    const imported = path.join(root, 'source', 'busy.svg');
+    const shared = path.join(root, 'public', 'idle.svg');
+    for (const file of [imported, shared]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '<svg/>');
+    }
+
+    // Development imports are URLs below the Vite root, not the public one.
+    setAssetBase(path.join(root, 'public'), root);
+    expect(resolveAssetFile('/idle.svg')).toBe(shared);
+    expect(resolveAssetFile('/source/busy.svg')).toBe(imported);
+    expect(resolveAssetFile('/missing.svg')).toBeNull();
+    expect(resolveAssetFile('./source/busy.svg')).toBeNull();
+
+    setAssetBase(path.join(root, 'public'));
+    expect(resolveAssetFile('/source/busy.svg')).toBeNull();
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

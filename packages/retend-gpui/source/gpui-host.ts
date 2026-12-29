@@ -32,6 +32,7 @@ import { CommandBatchWriter } from './native/protocol.js';
 import { nativeRuntime } from './native/runtime.js';
 import { runtimeGpuiSystem } from './system.js';
 import {
+  nativeMenuItems,
   validateGpuiWindowOptions,
   validateGpuiMenuOptions,
   type GpuiMenuOptions,
@@ -41,6 +42,8 @@ import {
 export interface GpuiHostOptions {
   /** Creates the retained native tree without opening an OS window. */
   headless?: boolean;
+  /** @internal Opens the window as a hidden tray popover. */
+  popover?: boolean;
   /** @internal Receives structured native events for this window. */
   onNativeEvent?: (event: NativeEventPayload) => void;
 }
@@ -52,6 +55,8 @@ export interface GpuiHostEventMap {
   focus: Event;
   blur: Event;
   reload: Event;
+  /** The user pressed Escape in a tray popover or asked to close it. */
+  dismiss: Event;
   close: Event;
   fatal: Event;
   applicationerror: GpuiApplicationErrorEvent;
@@ -63,6 +68,7 @@ export interface GpuiHostEventMap {
  */
 export class GpuiHost extends EventTarget {
   readonly #headless: boolean;
+  readonly #popover: boolean | undefined;
   readonly #onNativeEvent?: (event: NativeEventPayload) => void;
   #writer = new CommandBatchWriter();
   #binding: NativeRendererBinding | null = null;
@@ -92,6 +98,7 @@ export class GpuiHost extends EventTarget {
   constructor(options: GpuiHostOptions = {}) {
     super();
     this.#headless = options.headless ?? false;
+    this.#popover = options.popover;
     this.#onNativeEvent = options.onNativeEvent;
   }
 
@@ -129,6 +136,7 @@ export class GpuiHost extends EventTarget {
         ...options,
         transparentTitlebar: system.transparentTitlebar,
         trafficLightPosition: position,
+        popover: this.#popover,
       },
       (payload) => this.#handleNativeEvent(payload)
     );
@@ -143,16 +151,18 @@ export class GpuiHost extends EventTarget {
     validateGpuiMenuOptions(options);
     const { x, y } = options.position;
     return this.#query((binding) =>
-      binding.showMenu(
-        x,
-        y,
-        options.items.map((item) =>
-          item.type === 'separator'
-            ? { separator: true }
-            : { id: item.id, label: item.label, disabled: item.disabled }
-        )
-      )
+      binding.showMenu(x, y, nativeMenuItems(options.items))
     );
+  }
+
+  /** @internal Shows this popover window beside the icon of a tray. */
+  showPopover(trayId: number): void {
+    this.#flushBinding().showPopover(trayId);
+  }
+
+  /** @internal Hides this popover window without closing it. */
+  hidePopover(): void {
+    this.#binding?.hidePopover();
   }
 
   /** @internal Reports a recoverable application error to this window runtime. */
@@ -420,6 +430,7 @@ export class GpuiHost extends EventTarget {
       case 'focus':
       case 'blur':
       case 'reload':
+      case 'dismiss':
         this.dispatchEvent(new Event(event.kind));
         return;
       default:

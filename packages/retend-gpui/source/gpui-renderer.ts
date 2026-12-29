@@ -221,6 +221,8 @@ export interface RetendGpuiRendererOptions {
   hmr?: boolean;
   /** Creates the native retained tree without opening an OS window. */
   headless?: boolean;
+  /** @internal Opens the window as a hidden tray popover. */
+  popover?: boolean;
 }
 
 interface DevelopmentErrorView {
@@ -358,6 +360,7 @@ export class RetendGpuiRenderer implements Renderer<GpuiRenderingTypes> {
     this.#hmr = options.hmr ?? false;
     this.host = new GpuiHost({
       headless: options.headless,
+      popover: options.popover,
       onNativeEvent: (event) => this.#dispatchNativeEvent(event),
     });
     this.host.addEventListener('fatal', () => this.#discardTree());

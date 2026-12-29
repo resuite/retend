@@ -1,4 +1,5 @@
 import type { GpuiSystemOptions } from '../system.js';
+import type { GpuiTrayConfig } from '../tray.js';
 import type { GpuiWindowOptions } from '../window.js';
 
 export interface DevRuntimeInitMessage {
@@ -19,6 +20,8 @@ export interface DevRuntimeInitMessage {
   application: string;
   entry: string;
   system: GpuiSystemOptions;
+  /** Null when the application has no tray icon. */
+  tray: GpuiTrayConfig | null;
   options: GpuiWindowOptions &
     Required<Pick<GpuiWindowOptions, 'title' | 'initialPath'>>;
 }

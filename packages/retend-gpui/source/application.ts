@@ -1,5 +1,7 @@
 import { getGlobalContext } from 'retend/context';
 
+import type { GpuiWindowHandle, GpuiWindowOptions } from './window.js';
+
 /**
  * Process-wide lifecycle contract for a Vite-managed GPUI application.
  * The context object keeps the same identity from construction through cleanup.
@@ -29,7 +31,48 @@ export function setAppContext(context: object): void {
 
 /** @internal Removes the context when the owning application runtime is cleaned up. */
 export function clearAppContext(): void {
-  getGlobalContext().globalData.delete('retend-gpui:application-context');
+  const { globalData } = getGlobalContext();
+  globalData.delete('retend-gpui:application-context');
+  globalData.delete(CONTROLS_KEY);
+}
+
+const CONTROLS_KEY = 'retend-gpui:application-controls';
+
+/** @internal What the active runtime lets the application do from anywhere. */
+export interface GpuiApplicationControls {
+  openWindow(options: GpuiWindowOptions): Promise<GpuiWindowHandle>;
+  quit(): void;
+}
+
+/** @internal Installs the controls of the active application runtime. */
+export function setAppControls(controls: GpuiApplicationControls): void {
+  getGlobalContext().globalData.set(CONTROLS_KEY, controls);
+}
+
+function useAppControls(caller: string): GpuiApplicationControls {
+  const controls = getGlobalContext().globalData.get(CONTROLS_KEY);
+  if (!controls) {
+    throw new Error(`${caller}() requires an active GPUI application.`);
+  }
+  return controls as GpuiApplicationControls;
+}
+
+/**
+ * Opens an independent window without needing one to open it from, such as
+ * from a tray menu. Available once `Application.init()` has finished.
+ */
+export async function openWindow(
+  options: Omit<GpuiWindowOptions, 'closeWithOpener'> = {}
+): Promise<GpuiWindowHandle> {
+  return useAppControls('openWindow').openWindow(options);
+}
+
+/**
+ * Ends the application after its cleanup, whatever windows are open. Available
+ * once `Application.init()` has finished.
+ */
+export function quitApp(): void {
+  useAppControls('quitApp').quit();
 }
 
 /** Returns the process-wide context owned by the configured application. */

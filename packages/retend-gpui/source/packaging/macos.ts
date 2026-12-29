@@ -26,6 +26,8 @@ export interface MacAppRequest {
   nodeBinary: string;
   /** Optional icon source (`.icns`, `.png`, or `.svg`). */
   icon?: string;
+  /** Absolute path to the tray icon, copied to the Resources root. */
+  trayIcon?: string;
   /** Developer ID signing. Omitted, the bundle is signed ad-hoc. */
   signing?: MacSigningOptions;
   log: (message: string) => void;
@@ -229,6 +231,13 @@ export function buildMacApp(request: MacAppRequest): string {
     path.basename(request.addonPath)
   );
   fs.copyFileSync(request.addonPath, addonDestination);
+
+  if (request.trayIcon) {
+    fs.copyFileSync(
+      request.trayIcon,
+      path.join(resourcesDir, path.basename(request.trayIcon))
+    );
+  }
 
   // A configured icon is part of the app's contract: fail the build rather
   // than ship without it, as Windows packaging does.
