@@ -28,10 +28,12 @@ import {
   parseNativeBridgeFailure,
 } from './native/addon.js';
 import { allocateNativeNodeId } from './native/node-id.js';
+import { NativeEventId } from './native/protocol.generated.js';
 import { CommandBatchWriter } from './native/protocol.js';
 import { nativeRuntime } from './native/runtime.js';
 import { runtimeGpuiSystem } from './system.js';
 import {
+  nativeMenuItems,
   validateGpuiWindowOptions,
   validateGpuiMenuOptions,
   type GpuiMenuOptions,
@@ -41,8 +43,22 @@ import {
 export interface GpuiHostOptions {
   /** Creates the retained native tree without opening an OS window. */
   headless?: boolean;
-  /** @internal Receives structured native events for this window. */
-  onNativeEvent?: (event: NativeEventPayload) => void;
+  /** @internal Opens the window as a hidden tray popover. */
+  popover?: boolean;
+  /**
+   * @internal Receives structured native events for this window. Returns
+   * `false` if the application prevented the event's default action.
+   */
+  onNativeEvent?: (event: NativeEventPayload) => boolean;
+}
+
+/** The `keydown` that a popover's `escape` report follows. */
+function isPlainEscape(event: NativeEventPayload): boolean {
+  return (
+    event.eventId === NativeEventId.KeyDown &&
+    event.key === 'escape' &&
+    !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+  );
 }
 
 /** Events dispatched by a window host for the lifetime of its native window. */
@@ -52,6 +68,11 @@ export interface GpuiHostEventMap {
   focus: Event;
   blur: Event;
   reload: Event;
+  /**
+   * The user asked to close a tray popover, or pressed Escape in it without a
+   * component preventing the default action.
+   */
+  dismiss: Event;
   close: Event;
   fatal: Event;
   applicationerror: GpuiApplicationErrorEvent;
@@ -63,13 +84,16 @@ export interface GpuiHostEventMap {
  */
 export class GpuiHost extends EventTarget {
   readonly #headless: boolean;
-  readonly #onNativeEvent?: (event: NativeEventPayload) => void;
+  readonly #popover: boolean | undefined;
+  readonly #onNativeEvent?: (event: NativeEventPayload) => boolean;
   #writer = new CommandBatchWriter();
   #binding: NativeRendererBinding | null = null;
   #rootId = 0;
   #flushScheduled = false;
   #flushing = false;
   #nativeAcquired = false;
+  /** Whether a component prevented the default action of the last Escape. */
+  #escapePrevented = false;
 
   override addEventListener<K extends keyof GpuiHostEventMap>(
     type: K,
@@ -92,6 +116,7 @@ export class GpuiHost extends EventTarget {
   constructor(options: GpuiHostOptions = {}) {
     super();
     this.#headless = options.headless ?? false;
+    this.#popover = options.popover;
     this.#onNativeEvent = options.onNativeEvent;
   }
 
@@ -129,6 +154,7 @@ export class GpuiHost extends EventTarget {
         ...options,
         transparentTitlebar: system.transparentTitlebar,
         trafficLightPosition: position,
+        popover: this.#popover,
       },
       (payload) => this.#handleNativeEvent(payload)
     );
@@ -143,16 +169,18 @@ export class GpuiHost extends EventTarget {
     validateGpuiMenuOptions(options);
     const { x, y } = options.position;
     return this.#query((binding) =>
-      binding.showMenu(
-        x,
-        y,
-        options.items.map((item) =>
-          item.type === 'separator'
-            ? { separator: true }
-            : { id: item.id, label: item.label, disabled: item.disabled }
-        )
-      )
+      binding.showMenu(x, y, nativeMenuItems(options.items))
     );
+  }
+
+  /** @internal Shows this popover window beside the icon of a tray. */
+  showPopover(trayId: number): void {
+    this.#flushBinding().showPopover(trayId);
+  }
+
+  /** @internal Hides this popover window without closing it. */
+  hidePopover(): void {
+    this.#binding?.hidePopover();
   }
 
   /** @internal Reports a recoverable application error to this window runtime. */
@@ -386,7 +414,8 @@ export class GpuiHost extends EventTarget {
     // window that is gone.
     if (!this.#binding) return;
     if (payload.event) {
-      this.#onNativeEvent?.(payload.event);
+      const allowed = this.#onNativeEvent?.(payload.event) ?? true;
+      if (isPlainEscape(payload.event)) this.#escapePrevented = !allowed;
       return;
     }
     const event = payload.window;
@@ -420,8 +449,15 @@ export class GpuiHost extends EventTarget {
       case 'focus':
       case 'blur':
       case 'reload':
+      case 'dismiss':
         this.dispatchEvent(new Event(event.kind));
         return;
+      case 'escape': {
+        const prevented = this.#escapePrevented;
+        this.#escapePrevented = false;
+        if (!prevented) this.dispatchEvent(new Event('dismiss'));
+        return;
+      }
       default:
         throw new Error(
           `Unknown native window event: ${String(Reflect.get(event as object, 'kind'))}`

@@ -47,7 +47,7 @@ ancestor is `none`.
 
 - **Full-color inline SVG.** `<svg>` icons are single-color (they take the text `color`), and SVG markup cannot be written as JSX children. Full-color SVG files render through `<img>`.
 - **CSS filters.** There is no `filter` style (`blur`, `saturate`, `invert`, `contrast`, and so on).
-- **System integration.** There are no APIs for the system tray or menu bar, global keyboard shortcuts, the clipboard, native file dialogs, or OS notifications.
+- **System integration.** There are no APIs for the application menu bar, global keyboard shortcuts, the clipboard, native file dialogs, or OS notifications. The [system tray](#system-tray) is available on macOS and Windows only.
 - **OS permission prompts.** Apps that need Microphone, Accessibility, or similar permissions must manage them outside `retend-gpui`.
 - **Browser elements and APIs.** Only the elements listed under [Elements](#elements) exist. There is no DOM, so tags like `span`, `a`, and `section` are not available.
 - **IME composition events.** Composition stays inside the native editor; no JavaScript composition lifecycle events are fired.
@@ -254,6 +254,86 @@ await renderToGpui(App, {
 ```
 
 Initial width, height, title, resizable state, fullscreen/maximized state, and minimum/maximum size constraints are applied by the native window bridge. Vite-managed applications can open additional independent windows through `useWindow().open(options)`. `useWindow().width` and `height` are readonly Cells kept current by native resize events, and `useWindow().orientation` is a readonly reactive Cell containing `portrait` or `landscape` (`portrait` includes square windows). `useSystem()` exposes process-wide `theme` and `accentColor` Cells updated from native system preferences. The bound window object emits per-window `focus` and `blur` lifecycle events.
+
+## System tray
+
+`tray` in `retendGpui()` puts one icon in the macOS menu bar or the Windows notification area. With a `popover`, clicking the icon opens a small frameless window beside it, showing one of the application's routes:
+
+```ts
+retendGpui({
+  // ...
+  tray: {
+    icon: './source/tray-icon.svg',
+    tooltip: 'Notes',
+    template: true,
+    popover: { path: '/quick-note', width: 380, height: 520 },
+  },
+});
+```
+
+`icon` accepts the same formats as `app.icon`, and `macos.icon` and `windows.icon` override it per platform. `template` lets macOS recolor the icon for light and dark menu bars; it uses only the icon's transparency.
+
+The popover renders the same `entry` component as every window. `useWindow().initialPath` is the popover's `path`, so an application that calls `attachRouter` shows the matching route. It mounts hidden when the application starts and stays mounted, so it opens at once and keeps its state. It hides when it loses the focus, when Escape is pressed, when the icon is clicked again, and on `useWindow().close()`. A component that uses Escape itself, such as to close a dropdown, keeps the popover open by calling `event.preventDefault()` in its `onKeyDown`.
+
+`useTray()` controls the icon from components, event handlers, and the application class, including `init()`:
+
+```ts
+import {
+  openWindow,
+  quitApp,
+  useTray,
+  type GpuiApplication,
+} from 'retend-gpui';
+
+export default class Application implements GpuiApplication<object> {
+  readonly context = {};
+
+  init() {
+    useTray().setMenu(
+      [
+        { id: 'open', label: 'Open Notes' },
+        { type: 'separator' },
+        { id: 'quit', label: 'Quit Notes' },
+      ],
+      (id) => {
+        if (id === 'open') void openWindow({ width: 900, height: 640 });
+        else quitApp();
+      }
+    );
+  }
+
+  cleanup() {}
+}
+```
+
+- `title`, `tooltip`, `icon`, and `visible` are writable Cells. `title` is text beside the icon, on macOS only. Set `icon` to an imported image (`import busy from './busy.svg'`) or to a path under Vite's public directory; paths relative to a source file do not exist in a packaged application.
+- `icon` also takes an animation, `{ frames, duration }`: images shown in turn, over and over, with `duration` the milliseconds one round takes. The frames are loaded once and changed natively. An animated SVG or image file shows as a still picture.
+- `open` is a readonly Cell, and `show()`, `hide()`, and `toggle()` change it.
+- `setMenu(items, onSelect)` sets the menu that a right click opens, with the same items as `useWindow().showMenu()`. Without a popover, a left click opens it too. There is no default menu, so give the user a way to quit.
+
+To animate the icon while the application is busy:
+
+```ts
+import idle from './tray-icon.svg';
+
+const working = {
+  frames: Object.values(
+    import.meta.glob<string>('./tray-working/*.svg', {
+      eager: true,
+      import: 'default',
+    })
+  ),
+  duration: 1100,
+};
+
+useTray().icon.set(working);
+// Once done:
+useTray().icon.set(idle);
+```
+
+While the icon is visible, closing the last window does not end the application. It ends on `quitApp()`, or once the icon is hidden and no window is open. `openWindow(options)` opens a window without needing another one.
+
+Linux has no tray yet. The application runs without the icon and popover there and ends with its last window, and `useTray()` has no effect.
 
 ## Platform notes
 

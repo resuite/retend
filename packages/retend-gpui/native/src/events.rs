@@ -90,6 +90,16 @@ impl NativeWindowEventPayload {
     pub fn reload() -> Self {
         Self::new("reload")
     }
+
+    /// The user asked to close a popover, which hides rather than closes.
+    pub fn dismiss() -> Self {
+        Self::new("dismiss")
+    }
+
+    /// Escape was pressed in a popover, after its elements got the key.
+    pub fn escape() -> Self {
+        Self::new("escape")
+    }
 }
 
 #[napi(object)]

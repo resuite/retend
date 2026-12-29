@@ -15,7 +15,7 @@ export {
 export * from './gpui-host.js';
 export * from './gpui-renderer.js';
 export { attachRouter } from './router.js';
-export { useAppContext } from './application.js';
+export { openWindow, quitApp, useAppContext } from './application.js';
 export type {
   GpuiAppContext,
   GpuiAppContextTypes,
@@ -28,6 +28,12 @@ export type {
   GpuiSystemOptions,
   GpuiSystemTheme,
 } from './system.js';
+export { useTray } from './tray.js';
+export type {
+  GpuiTray,
+  GpuiTrayAnimation,
+  GpuiTrayPopoverOptions,
+} from './tray.js';
 export { useWindow } from './window.js';
 export type {
   GpuiWindow,

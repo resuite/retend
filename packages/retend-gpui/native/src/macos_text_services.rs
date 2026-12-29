@@ -16,7 +16,7 @@ use cocoa::{
 };
 #[cfg(not(test))]
 use cocoa::{
-    base::{BOOL, YES},
+    base::BOOL,
     foundation::{NSPoint, NSRect},
 };
 #[cfg(not(test))]
@@ -293,36 +293,25 @@ pub(crate) unsafe fn show_context_menu(
         let view = view as id;
         let target: id = msg_send![menu_target_class(), new];
         (*target).set_ivar("selectedTag", -1isize);
-        let native_menu: id = msg_send![class!(NSMenu), new];
-        let _: () = msg_send![native_menu, setAutoenablesItems: NO];
-        let mut actions = Vec::new();
-        for entry in menu.items {
-            match entry {
-                NativeMenuItem::Separator => {
-                    let separator: id = msg_send![class!(NSMenuItem), separatorItem];
-                    let _: () = msg_send![native_menu, addItem: separator];
-                }
+        let native_menu = crate::native_menu::build_ns_menu(
+            menu.items.iter().map(|entry| match entry {
+                NativeMenuItem::Separator => None,
                 NativeMenuItem::Action {
-                    label,
-                    disabled,
-                    action,
-                } => {
-                    let title = NSString::alloc(nil).init_str(&label);
-                    let key = NSString::alloc(nil).init_str("");
-                    let item: id = msg_send![class!(NSMenuItem), alloc];
-                    let item: id = msg_send![item, initWithTitle: title
-                        action: sel!(selectTextMenuItem:) keyEquivalent: key];
-                    let _: () = msg_send![item, setTarget: target];
-                    let _: () = msg_send![item, setTag: actions.len() as isize];
-                    let _: () = msg_send![item, setEnabled: if disabled { NO } else { YES }];
-                    let _: () = msg_send![native_menu, addItem: item];
-                    let _: () = msg_send![item, release];
-                    let _: () = msg_send![title, release];
-                    let _: () = msg_send![key, release];
-                    actions.push(action);
-                }
-            }
-        }
+                    label, disabled, ..
+                } => Some((label.as_ref(), *disabled)),
+            }),
+            target,
+            sel!(selectTextMenuItem:),
+        );
+        let _: id = msg_send![native_menu, retain];
+        let mut actions: Vec<_> = menu
+            .items
+            .into_iter()
+            .filter_map(|entry| match entry {
+                NativeMenuItem::Separator => None,
+                NativeMenuItem::Action { action, .. } => Some(action),
+            })
+            .collect();
         // AppKit augments a view's contextual menu based on
         // validRequestorForSendType:returnType: (e.g. Writing Tools).
         let previous: id = msg_send![view, menu];

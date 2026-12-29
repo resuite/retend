@@ -284,6 +284,9 @@ class EffectNode {
     for (const effect of this.#setupFns) {
       /** @type {EffectResult} */
       let cleanup = undefined;
+      // Another renderer can have become active since this node was created,
+      // as when an application mounts several windows at once.
+      if (this.renderer) setActiveRenderer(this.renderer);
       try {
         cleanup = await effect();
       } catch (error) {

@@ -7,6 +7,7 @@ import { setGlobalContext } from 'retend/context';
 
 import {
   setAppContext,
+  setAppControls,
   clearAppContext,
   type GpuiApplication,
 } from '../application.js';
@@ -18,6 +19,12 @@ import {
   SystemScope,
   type GpuiSystemOptions,
 } from '../system.js';
+import {
+  RuntimeGpuiTray,
+  setTray,
+  supportsTray,
+  type GpuiTrayConfig,
+} from '../tray.js';
 import {
   RuntimeGpuiWindow,
   WindowScope,
@@ -50,6 +57,8 @@ export interface ProductionAppDefinition<Context extends object> {
   iconPath?: string;
   /** Process-wide native system integration options. */
   system?: GpuiSystemOptions;
+  /** Tray configuration. Its icon is an asset that the entry imports. */
+  tray?: GpuiTrayConfig;
   /** Initial window options resolved from the Vite plugin configuration. */
   options: ProductionWindowOptions;
   /** Path of the addon beside the bundled entry, `native/<binary>`. */
@@ -116,6 +125,12 @@ export async function startProductionApp<Context extends object>(
   const windows = new Set<RuntimeGpuiWindow>();
   setGlobalContext({ globalData });
 
+  let popover: RuntimeGpuiWindow | null = null;
+  const tray = definition.tray
+    ? new RuntimeGpuiTray(definition.tray, () => shutdownIfUnused())
+    : null;
+  if (tray) setTray(tray);
+
   const instance = new definition.Application();
   const initialContext = instance.context;
   if (
@@ -132,10 +147,12 @@ export async function startProductionApp<Context extends object>(
     );
   }
   setAppContext(initialContext);
+  setAppControls({ openWindow, quit: () => void shutdown() });
 
   let shutdownPromise: Promise<void> | null = null;
   const shutdown = (exitCode = 0): Promise<void> => {
     shutdownPromise ??= (async () => {
+      tray?.dispose();
       try {
         await instance.cleanup();
       } catch (error) {
@@ -150,10 +167,18 @@ export async function startProductionApp<Context extends object>(
 
   const closeWindow = (window: RuntimeGpuiWindow, exitCode = 0): void => {
     if (!windows.delete(window)) return;
+    if (window === popover) popover = null;
     window.dispose();
     window.renderer.dispose();
-    if (windows.size === 0 && !shutdownPromise) void shutdown(exitCode);
+    shutdownIfUnused(exitCode);
   };
+
+  /** Ends the application when neither a window nor the tray keeps it going. */
+  function shutdownIfUnused(exitCode = 0): void {
+    if (shutdownPromise || tray?.keepsAppRunning) return;
+    for (const window of windows) if (window !== popover) return;
+    void shutdown(exitCode);
+  }
 
   function openWindow(options: GpuiWindowOptions): Promise<GpuiWindowHandle> {
     const window = createWindow({
@@ -172,9 +197,10 @@ export async function startProductionApp<Context extends object>(
   }
 
   const createWindow = (
-    options: ProductionWindowOptions
+    options: ProductionWindowOptions,
+    isPopover = false
   ): RuntimeGpuiWindow => {
-    const renderer = new RetendGpuiRenderer();
+    const renderer = new RetendGpuiRenderer({ popover: isPopover });
     try {
       renderer.init(options, definition.system);
     } catch (error) {
@@ -188,7 +214,10 @@ export async function startProductionApp<Context extends object>(
       height: options.height ?? DEFAULT_HEIGHT,
       initialPath: options.initialPath,
       renderer,
-      runtime: { close: closeWindow, open: openWindow },
+      runtime: {
+        close: isPopover ? () => tray?.hide() : closeWindow,
+        open: openWindow,
+      },
     });
     windows.add(window);
     renderer.host.addEventListener(
@@ -219,14 +248,45 @@ export async function startProductionApp<Context extends object>(
   process.once('SIGINT', () => void shutdown());
   process.once('SIGTERM', () => void shutdown());
 
+  /** Mounts the tray's popover. Without it, the application still runs. */
+  const mountPopover = async (): Promise<void> => {
+    if (!tray?.popoverOptions || !supportsTray) return;
+    let window: RuntimeGpuiWindow | null = null;
+    try {
+      window = popover = createWindow(
+        { ...tray.popoverOptions, title: definition.appName },
+        true
+      );
+      const mounted = mountWindow(window);
+      // Rendering has opened the hidden window. Its setup effects may still
+      // run.
+      tray.attachPopover(window);
+      await mounted;
+    } catch (error) {
+      console.error('[retend-gpui] the tray popover failed to open:', error);
+      tray.attachPopover(null);
+      if (window) closeWindow(window);
+    }
+  };
+
+  // The icon does not wait for the windows, whose setup can take long.
+  tray?.start();
+
   const initialWindow = createWindow(definition.options);
+  const mounted = mountWindow(initialWindow);
+  const popoverMounted = mountPopover();
   try {
-    await mountWindow(initialWindow);
+    await mounted;
   } catch (error) {
+    // Closing the window while it loads also ends its mount.
+    if (!windows.has(initialWindow)) return;
     // Without its first window the app has nothing to show: close it and
-    // shut down, so the application's cleanup still runs.
+    // shut down, so the application's cleanup still runs. A tray would
+    // otherwise keep the app running.
     console.error('[retend-gpui] the first window failed to render:', error);
     closeWindow(initialWindow, 1);
-    await shutdownPromise;
+    await shutdown(1);
+    return;
   }
+  await popoverMounted;
 }

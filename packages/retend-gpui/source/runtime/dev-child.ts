@@ -10,6 +10,7 @@ import {
 import {
   clearAppContext,
   setAppContext,
+  setAppControls,
   type GpuiApplication,
 } from '../application.js';
 import { setAssetBase } from '../assets.js';
@@ -19,6 +20,7 @@ import {
   setApplicationIdentity,
 } from '../native/addon.js';
 import { runtimeGpuiSystem, SystemScope } from '../system.js';
+import { RuntimeGpuiTray, setTray, supportsTray } from '../tray.js';
 import {
   RuntimeGpuiWindow,
   WindowScope,
@@ -63,19 +65,29 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
 
   process.title = message.appName;
   setGlobalContext({ globalData });
-  setAssetBase(message.publicDir ?? message.root);
+  setAssetBase(message.publicDir ?? message.root, message.root);
+
+  let popover: RuntimeGpuiWindow | null = null;
+  let tray = null as RuntimeGpuiTray | null;
 
   const disposeWindow = (window: RuntimeGpuiWindow): boolean => {
     if (!windows.delete(window)) return false;
+    if (window === popover) popover = null;
     window.dispose();
     window.renderer.dispose();
     return true;
   };
 
   const closeWindow = (window: RuntimeGpuiWindow): void => {
-    if (!disposeWindow(window)) return;
-    if (windows.size === 0 && !shutdownPromise) void shutdown();
+    if (disposeWindow(window)) shutdownIfUnused();
   };
+
+  /** Ends the application when neither a window nor the tray keeps it going. */
+  function shutdownIfUnused(): void {
+    if (shutdownPromise || tray?.keepsAppRunning) return;
+    for (const window of windows) if (window !== popover) return;
+    void shutdown();
+  }
 
   const cleanupApplication = async (): Promise<void> => {
     const current = application;
@@ -94,6 +106,7 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
     shutdownPromise ??= (async () => {
       process.off('message', onMessage);
       process.off('disconnect', onDisconnect);
+      tray?.dispose();
       // Windows go first, the reverse of startup, so their components can
       // still use the application and its context while they tear down.
       for (const window of windows) disposeWindow(window);
@@ -127,6 +140,13 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
       message.application,
       'application module must default-export an application class'
     );
+    // A reloaded application gets a new tray, free of the listeners and the
+    // menu that the previous one set.
+    tray?.dispose();
+    if (message.tray) {
+      tray = new RuntimeGpuiTray(message.tray, () => shutdownIfUnused());
+      setTray(tray);
+    }
     const instance = new Application();
     const initialContext = instance.context;
     if (
@@ -145,6 +165,10 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
     }
     application = instance;
     setAppContext(initialContext);
+    setAppControls({ openWindow, quit: () => void shutdown() });
+    // The icon does not wait for the windows, whose setup can take long.
+    tray?.start();
+    if (popover) tray?.attachPopover(popover);
   };
 
   let entryFailed = false;
@@ -210,6 +234,8 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
         })
       );
     } catch (error) {
+      // Closing the window while it loads also ends its mount.
+      if (!windows.has(window)) return;
       if (error instanceof NativeRendererFatalError) {
         if (failOnNativeFatal) throw error;
         return;
@@ -232,9 +258,10 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
   };
 
   const createWindow = (
-    options: DevRuntimeInitMessage['options']
+    options: DevRuntimeInitMessage['options'],
+    isPopover = false
   ): RuntimeGpuiWindow => {
-    const renderer = new RetendGpuiRenderer({ hmr: true });
+    const renderer = new RetendGpuiRenderer({ hmr: true, popover: isPopover });
 
     try {
       renderer.init(options, message.system);
@@ -249,7 +276,10 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
       height: options.height ?? 600,
       initialPath: options.initialPath,
       renderer,
-      runtime: { close: closeWindow, open: openWindow },
+      runtime: {
+        close: isPopover ? () => tray?.hide() : closeWindow,
+        open: openWindow,
+      },
     });
     windows.add(window);
     renderer.host.addEventListener(
@@ -417,16 +447,28 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
       (error: unknown) => ({ ok: false as const, error })
     );
 
-    const initialWindow = createWindow(message.options);
+    if (!entry.ok) {
+      console.error('[retend-gpui] application entry failed:', entry.error);
+    }
     // Show a failed entry once. The module runner replays the same rejection
     // until Vite invalidates the module, so loading it again (as
     // `recoverWindow` does when given no root) could only repeat the failure.
-    if (entry.ok) {
-      await recoverWindow(initialWindow, entry.Root, true);
-    } else {
-      console.error('[retend-gpui] application entry failed:', entry.error);
-      showDevelopmentError(entry.error, [initialWindow]);
+    const fillWindow = async (window: RuntimeGpuiWindow): Promise<void> => {
+      if (entry.ok) await recoverWindow(window, entry.Root, true);
+      else showDevelopmentError(entry.error, [window]);
+    };
+    const filled = [fillWindow(createWindow(message.options))];
+    const popoverOptions = tray?.popoverOptions;
+    if (popoverOptions && supportsTray) {
+      popover = createWindow(
+        { ...popoverOptions, title: message.appName },
+        true
+      );
+      filled.push(fillWindow(popover));
+      // Rendering has opened the hidden window. Its setup may still run.
+      tray?.attachPopover(popover);
     }
+    await Promise.all(filled);
 
     sendControl({ channel: 'retend-gpui', type: 'application-ready' });
   } catch (error) {

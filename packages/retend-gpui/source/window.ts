@@ -2,6 +2,7 @@ import { Cell, createScope, useScopeContext, type SourceCell } from 'retend';
 
 import type { GpuiHost } from './gpui-host.js';
 import type { RetendGpuiRenderer } from './gpui-renderer.js';
+import type { NativeMenuItem } from './native/addon.js';
 import type { GpuiPoint } from './types.js';
 
 /** Current orientation of a native GPUI window. */
@@ -103,8 +104,13 @@ export function validateGpuiMenuOptions(options: GpuiMenuOptions): void {
   ) {
     throw new RangeError('Menu coordinates must be within GPUI limits.');
   }
+  validateMenuItems(options.items);
+}
+
+/** @internal Checks a menu's items before they cross the native bridge. */
+export function validateMenuItems(items: readonly GpuiMenuItem[]): void {
   const ids = new Set<string>();
-  for (const item of options.items) {
+  for (const item of items) {
     if (item.type === 'separator') continue;
     if (typeof item.id !== 'string' || item.id.length === 0) {
       throw new TypeError('A menu item needs a non-empty id.');
@@ -120,6 +126,17 @@ export function validateGpuiMenuOptions(options: GpuiMenuOptions): void {
   if (ids.size === 0) {
     throw new TypeError('A menu must contain at least one actionable item.');
   }
+}
+
+/** @internal Converts validated menu items to their native form. */
+export function nativeMenuItems(
+  items: readonly GpuiMenuItem[]
+): NativeMenuItem[] {
+  return items.map((item) =>
+    item.type === 'separator'
+      ? { separator: true }
+      : { id: item.id, label: item.label, disabled: item.disabled }
+  );
 }
 
 /** Lifecycle-only handle returned from {@link GpuiWindow.open}. */

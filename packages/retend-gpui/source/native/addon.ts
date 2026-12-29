@@ -24,6 +24,7 @@ export type NativeWindowOptions = Omit<
 > & {
   transparentTitlebar?: boolean;
   trafficLightPosition?: GpuiPoint;
+  popover?: boolean;
 };
 
 interface NativeEventBase {
@@ -126,7 +127,7 @@ export type NativeWindowEventPayload =
       accentColor?: string;
     }
   | { kind: 'accent'; accentColor?: string }
-  | { kind: 'focus' | 'blur' | 'close' | 'reload' };
+  | { kind: 'focus' | 'blur' | 'close' | 'reload' | 'dismiss' | 'escape' };
 
 export type NativeTransportPayload =
   | { event: NativeEventPayload; window?: never }
@@ -153,6 +154,36 @@ interface NativeMenuSeparatorItem {
   separator: true;
 }
 
+export type NativeMenuItem = NativeMenuActionItem | NativeMenuSeparatorItem;
+
+export interface NativeTrayImage {
+  frames: readonly string[];
+  duration: number;
+}
+
+export interface NativeTrayOptions {
+  icon: NativeTrayImage;
+  template?: boolean;
+  tooltip: string;
+  title: string;
+  visible: boolean;
+  popover: boolean;
+}
+
+export type NativeTrayEventPayload =
+  | { kind: 'press' | 'click' }
+  | { kind: 'menu'; id: string };
+
+export interface NativeTrayBinding {
+  readonly trayId: number;
+  setIcon(image: NativeTrayImage): void;
+  setTooltip(tooltip: string): void;
+  setTitle(title: string): void;
+  setVisible(visible: boolean): void;
+  setMenu(items: readonly NativeMenuItem[]): void;
+  close(): void;
+}
+
 export interface NativeRendererBinding {
   readonly windowId: number;
   applyCommandBatch(buffer: Uint8Array): void;
@@ -174,8 +205,10 @@ export interface NativeRendererBinding {
   showMenu(
     x: number,
     y: number,
-    items: readonly (NativeMenuActionItem | NativeMenuSeparatorItem)[]
+    items: readonly NativeMenuItem[]
   ): Promise<string | null>;
+  showPopover(trayId: number): void;
+  hidePopover(): void;
   close(): void;
   isNodePresented(id: number): boolean;
   debugTreeJson(): string;
@@ -188,6 +221,11 @@ interface NativeAddon {
     options?: NativeWindowOptions,
     onEvent?: (payload: NativeTransportPayload) => void
   ) => NativeRendererBinding;
+
+  NativeTrayBinding: new (
+    options: NativeTrayOptions,
+    onEvent: (event: NativeTrayEventPayload) => void
+  ) => NativeTrayBinding;
 
   startEventPump(notify: () => void): void;
   stopEventPump(): void;
