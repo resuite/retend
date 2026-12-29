@@ -122,6 +122,8 @@ export class RuntimeGpuiTray implements GpuiTray {
   #blurredAt = -Infinity;
   /** Whether the press that a click ends found the popover open. */
   #pressedOpen = false;
+  /** Whether there was a popover, which has closed or could not open. */
+  #popoverLost = false;
   /** Ends the popover's listeners. */
   #detachPopover = new AbortController();
 
@@ -164,7 +166,7 @@ export class RuntimeGpuiTray implements GpuiTray {
    * is no tray.
    */
   start(): void {
-    if (!supportsTray || this.#native) return;
+    if (!supportsTray) return;
     this.#native = new (loadNativeAddon().NativeTrayBinding)(
       {
         icon: this.#nativeImage(this.icon.peek()),
@@ -178,17 +180,17 @@ export class RuntimeGpuiTray implements GpuiTray {
     );
     // The event pump delivers clicks on the icon, with or without windows.
     nativeRuntime.acquire();
-    if (this.#menu.length > 0) {
-      this.#native.setMenu(nativeMenuItems(this.#menu));
-    }
+    this.#native.setMenu(nativeMenuItems(this.#menu));
   }
 
   /**
-   * @internal Makes a window the tray's popover, or takes it away. A popover
-   * that was asked for before there was a window opens now.
+   * @internal Makes a window the tray's popover. If the popover was asked for
+   * before there was a window, it opens now. With `null`, there will be none,
+   * and showing it does nothing.
    */
   attachPopover(window: RuntimeGpuiWindow | null): void {
     this.#detachPopover.abort();
+    this.#popoverLost = window === null;
     if (!window) {
       this.hide();
       this.#popover = null;
@@ -236,7 +238,7 @@ export class RuntimeGpuiTray implements GpuiTray {
         'The tray has no popover. Set `tray.popover` to use one.'
       );
     }
-    if (!supportsTray || this.open.peek()) return;
+    if (!supportsTray || this.#popoverLost || this.open.peek()) return;
     this.open.set(true);
     this.#showPopover();
   }

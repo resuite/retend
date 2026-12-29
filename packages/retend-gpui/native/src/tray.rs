@@ -178,12 +178,13 @@ mod imp {
 
     use cocoa::{
         base::{id, nil, NO, YES},
-        foundation::{NSAutoreleasePool, NSRect, NSSize, NSString},
+        foundation::{NSRect, NSSize, NSString},
     };
     use objc::{
         class,
         declare::ClassDecl,
         msg_send,
+        rc::autoreleasepool,
         runtime::{Class, Object, Sel},
         sel, sel_impl,
     };
@@ -365,17 +366,6 @@ mod imp {
         }
     }
 
-    /// Runs `action` with an autorelease pool: JavaScript can call in while
-    /// AppKit's own event loop, and its pool, is not running.
-    fn with_pool<T>(action: impl FnOnce() -> T) -> T {
-        unsafe {
-            let pool = NSAutoreleasePool::new(nil);
-            let result = action();
-            pool.drain();
-            result
-        }
-    }
-
     /// Receives the actions of a status item's button and of its menu.
     fn target_class() -> &'static Class {
         static TARGET: OnceLock<usize> = OnceLock::new();
@@ -453,15 +443,15 @@ mod imp {
         // menu is open.
         let item = TRAYS.with(|trays| {
             let trays = trays.borrow();
-            let actions = trays
+            let mut actions = trays
                 .get(&tray_id)?
                 .menu
                 .iter()
                 .filter_map(|item| match item {
-                    MenuItem::Action { id, .. } => Some(id.clone()),
+                    MenuItem::Action { id, .. } => Some(id),
                     MenuItem::Separator => None,
                 });
-            actions.into_iter().nth(usize::try_from(tag).ok()?)
+            actions.nth(usize::try_from(tag).ok()?).cloned()
         });
         let Some(item) = item else { return };
         emit(tray_id, "menu", Some(item));
@@ -489,7 +479,7 @@ mod imp {
     }
 
     pub(crate) fn create(tray_id: TrayId, options: NativeTrayOptions) -> Result<(), String> {
-        with_pool(|| unsafe {
+        autoreleasepool(|| unsafe {
             let bar: id = msg_send![class!(NSStatusBar), systemStatusBar];
             let item: id = msg_send![bar, statusItemWithLength: VARIABLE_LENGTH];
             let _: id = msg_send![item, retain];
@@ -521,7 +511,7 @@ mod imp {
     }
 
     pub(crate) fn apply(tray_id: TrayId, operation: TrayOperation) {
-        with_pool(|| {
+        autoreleasepool(|| {
             TRAYS.with(|trays| {
                 let mut trays = trays.borrow_mut();
                 let Some(tray) = trays.get_mut(&tray_id) else {
@@ -543,7 +533,7 @@ mod imp {
     }
 
     pub(crate) fn destroy(tray_id: TrayId) {
-        with_pool(|| {
+        autoreleasepool(|| {
             let tray = TRAYS.with(|trays| trays.borrow_mut().remove(&tray_id));
             drop(tray);
         });
@@ -906,7 +896,6 @@ mod imp {
             menu: Vec::new(),
             last_key_select: None,
         };
-        taskbar_created();
         tray.add();
         tray.sync_timer();
         TRAYS.with(|trays| trays.borrow_mut().insert(tray_id, tray));

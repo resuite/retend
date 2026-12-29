@@ -72,6 +72,7 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
 
   const disposeWindow = (window: RuntimeGpuiWindow): boolean => {
     if (!windows.delete(window)) return false;
+    if (window === popover) popover = null;
     window.dispose();
     window.renderer.dispose();
     return true;
@@ -167,7 +168,7 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
     setAppControls({ openWindow, quit: () => void shutdown() });
     // The icon does not wait for the windows, whose setup can take long.
     tray?.start();
-    tray?.attachPopover(popover);
+    if (popover) tray?.attachPopover(popover);
   };
 
   let entryFailed = false;

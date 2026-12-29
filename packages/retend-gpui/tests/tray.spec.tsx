@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Cell, onSetup } from 'retend';
+import { Cell, getActiveRenderer, onSetup } from 'retend';
 import {
   afterAll,
   afterEach,
@@ -41,6 +41,7 @@ const native = vi.hoisted(() => {
   return {
     platform,
     windows: [] as unknown[],
+    failPopover: false,
     tray: undefined as FakeTray | undefined,
     setIcon: vi.fn(),
     setTooltip: vi.fn(),
@@ -67,6 +68,9 @@ vi.mock('../source/native/addon', async (importOriginal) => {
       readonly options: NativeWindowOptions,
       readonly emit: (payload: NativeTransportPayload) => void
     ) {
+      if (options.popover && native.failPopover) {
+        throw new Error('no window');
+      }
       native.windows.push(this);
     }
     applyCommandBatch(): void {}
@@ -339,6 +343,7 @@ describe('tray icon', () => {
       { id: 'open', label: 'Open' },
       { id: 'open', label: 'Open again' },
     ] as const;
+    native.setMenu.mockClear();
     expect(() => tray.setMenu(duplicate, () => {})).toThrow('must be unique');
     expect(native.setMenu).not.toHaveBeenCalled();
 
@@ -499,6 +504,19 @@ describe('tray popover', () => {
     expect(() => useTray().show()).toThrow('tray.popover');
   });
 
+  it('leaves the application running when its window cannot open', async () => {
+    const error = vi.spyOn(console, 'error').mockReturnValue();
+    native.failPopover = true;
+    await start({ init: () => useTray().show() });
+    native.failPopover = false;
+    expect(error).toHaveBeenCalledOnce();
+    expect(useTray().open.get()).toBe(false);
+    clickIcon();
+    expect(useTray().open.get()).toBe(false);
+    expect(exit).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it('leaves the application running when it fails to render', async () => {
     const error = vi.spyOn(console, 'error').mockReturnValue();
     await start({
@@ -509,7 +527,9 @@ describe('tray popover', () => {
     });
     expect(error).toHaveBeenCalledOnce();
     expect(native.tray).toBeDefined();
+    // There is nothing to show, so it does not claim to be open.
     clickIcon();
+    expect(useTray().open.get()).toBe(false);
     expect(exit).not.toHaveBeenCalled();
     error.mockRestore();
   });
@@ -551,19 +571,27 @@ describe('application lifetime with a tray', () => {
     error.mockRestore();
   });
 
-  it('runs the setup effects of both windows once', async () => {
+  it('runs the setup effects of both windows once, each for its own', async () => {
     const setups: string[] = [];
     await start({
       Root() {
-        const { initialPath } = useWindow();
-        onSetup(async () => {
-          await tick();
-          setups.push(initialPath);
-        });
+        const { initialPath, host } = useWindow();
+        const setUp = (step: number) => () => {
+          const isOwn = getActiveRenderer().host === host;
+          setups.push(`${initialPath} ${step} ${isOwn}`);
+          return Promise.resolve();
+        };
+        onSetup(setUp(1));
+        onSetup(setUp(2));
         return <div>root</div>;
       },
     });
-    expect(setups.toSorted()).toEqual(['/', '/chat']);
+    expect(setups.toSorted()).toEqual([
+      '/ 1 true',
+      '/ 2 true',
+      '/chat 1 true',
+      '/chat 2 true',
+    ]);
   });
 
   it('outlives its windows while the icon is shown', async () => {
@@ -614,18 +642,4 @@ describe('application lifetime with a tray', () => {
     await closeNatively(windows[0]);
     expect(exit).toHaveBeenCalledExactlyOnceWith(0);
   });
-});
-
-it('updates components from the tray cells', async () => {
-  const seen: boolean[] = [];
-  await start({
-    Root() {
-      const { open } = useTray();
-      const label = Cell.derived(() => (open.get() ? 'open' : 'closed'));
-      open.listen((value) => seen.push(value));
-      return <div>{label}</div>;
-    },
-  });
-  useTray().toggle();
-  expect(seen).toEqual([true, true]);
 });

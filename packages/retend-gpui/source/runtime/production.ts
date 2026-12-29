@@ -167,6 +167,7 @@ export async function startProductionApp<Context extends object>(
 
   const closeWindow = (window: RuntimeGpuiWindow, exitCode = 0): void => {
     if (!windows.delete(window)) return;
+    if (window === popover) popover = null;
     window.dispose();
     window.renderer.dispose();
     shutdownIfUnused(exitCode);
@@ -250,20 +251,21 @@ export async function startProductionApp<Context extends object>(
   /** Mounts the tray's popover. Without it, the application still runs. */
   const mountPopover = async (): Promise<void> => {
     if (!tray?.popoverOptions || !supportsTray) return;
-    const window = createWindow(
-      { ...tray.popoverOptions, title: definition.appName },
-      true
-    );
-    popover = window;
-    const mounted = mountWindow(window);
-    // Rendering has opened the hidden window. Its setup effects may still run.
-    tray.attachPopover(window);
+    let window: RuntimeGpuiWindow | null = null;
     try {
+      window = popover = createWindow(
+        { ...tray.popoverOptions, title: definition.appName },
+        true
+      );
+      const mounted = mountWindow(window);
+      // Rendering has opened the hidden window. Its setup effects may still
+      // run.
+      tray.attachPopover(window);
       await mounted;
     } catch (error) {
-      console.error('[retend-gpui] the tray popover failed to render:', error);
+      console.error('[retend-gpui] the tray popover failed to open:', error);
       tray.attachPopover(null);
-      closeWindow(window);
+      if (window) closeWindow(window);
     }
   };
 
