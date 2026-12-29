@@ -1,17 +1,23 @@
 #![deny(clippy::all)]
 
+mod accessibility;
 mod audio;
 #[cfg(all(test, feature = "benchmarks"))]
 mod benchmark;
 mod events;
+mod file_drop;
+mod focus_scope;
 mod gradient;
 #[cfg(all(test, feature = "benchmarks"))]
 mod hardening_benchmark;
+mod hit_area;
 #[cfg(target_os = "macos")]
 mod macos_text_services;
 mod motion;
 mod native_menu;
+mod placement;
 mod platform;
+mod pointer_capture;
 mod protocol;
 mod protocol_generated;
 mod pump;
@@ -336,7 +342,7 @@ impl NativeRendererBinding {
 
     #[napi]
     pub fn set_selection_range_node(&self, id: u32, start: u32, end: u32) -> Result<()> {
-        let control = with_runtime(|tree| tree.text_control_snapshot(self.window_id, id))?;
+        let control = with_runtime(|tree| tree.text_control_config(self.window_id, id))?;
         if !self.headless {
             self.dispatch(WindowOperation::TextControl(
                 id,
@@ -367,7 +373,7 @@ impl NativeRendererBinding {
 
     #[napi]
     pub fn select_node(&self, id: u32) -> Result<()> {
-        let control = with_runtime(|tree| tree.text_control_snapshot(self.window_id, id))?;
+        let control = with_runtime(|tree| tree.text_control_config(self.window_id, id))?;
         if !self.headless {
             self.dispatch(WindowOperation::TextControl(
                 id,
@@ -380,7 +386,7 @@ impl NativeRendererBinding {
 
     #[napi]
     pub fn get_selection_node<'env>(&self, env: &'env Env, id: u32) -> Result<Object<'env>> {
-        let control = with_runtime(|tree| tree.text_control_snapshot(self.window_id, id))?;
+        let control = with_runtime(|tree| tree.text_control_config(self.window_id, id))?;
         self.query(env, |responder| {
             self.dispatch(WindowOperation::TextControl(
                 id,
@@ -458,6 +464,26 @@ impl NativeRendererBinding {
         let (x, y) = (x as f32, y as f32);
         self.query(env, |responder| {
             self.dispatch(WindowOperation::ShowMenu(items, x, y, responder))
+        })
+    }
+
+    #[napi]
+    pub fn show_open_dialog<'env>(
+        &self,
+        env: &'env Env,
+        files: bool,
+        directories: bool,
+        multiple: bool,
+        button_label: Option<String>,
+    ) -> Result<Object<'env>> {
+        let options = gpui::PathPromptOptions {
+            files,
+            directories,
+            multiple,
+            prompt: button_label.map(Into::into),
+        };
+        self.query(env, |responder| {
+            self.dispatch(WindowOperation::ShowOpenDialog(options, responder))
         })
     }
 

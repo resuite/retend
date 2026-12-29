@@ -15,9 +15,13 @@ use gpui_base::input::{
 
 use crate::{
     events,
+    focus_scope::OpenModal,
     protocol_generated::NativeEventId,
     style::OverflowValue,
-    tree::{NativeTree, NodeData, NodeId, TextControlKind, WindowId},
+    tree::{
+        event_bit, NativeTree, NodeData, NodeId, TextControlConfig, TextControlKind,
+        TextControlOptions, WindowId,
+    },
     BridgeFailure, NativeMeasurement, NativeScrollOffset, NativeSelection,
 };
 
@@ -154,6 +158,11 @@ struct RuntimeState {
     prepared_revision: Option<(WindowId, u64)>,
     frame: FrameLayout,
     pending: VecDeque<(u64, LayoutOperation)>,
+    modals: Vec<OpenModal>,
+    captured_pointer: Option<NodeId>,
+    released_outside: bool,
+    dragged_over: HashSet<NodeId>,
+    drop_target: Option<NodeId>,
 }
 
 impl RuntimeState {
@@ -174,16 +183,6 @@ struct FocusState {
     subscriptions: Option<[Subscription; 2]>,
     enabled: bool,
     owns_handle: bool,
-}
-
-pub struct TextControlConfig<'a> {
-    pub kind: TextControlKind,
-    pub value: &'a str,
-    pub value_revision: u64,
-    pub placeholder: &'a str,
-    pub placeholder_color: Option<u32>,
-    pub min_rows: Option<u32>,
-    pub max_rows: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -252,6 +251,7 @@ struct TextControlRuntimeState {
     placeholder_color: Option<u32>,
     min_rows: Option<u32>,
     max_rows: Option<u32>,
+    options: TextControlOptions,
     last_value: String,
     dirty: bool,
     _events: Subscription,
@@ -267,6 +267,19 @@ struct FrameLayout {
     window_id: Option<WindowId>,
     revision: Option<u64>,
     nodes: HashMap<NodeId, FrameNode>,
+    /// Elements that anchored layers attach to.
+    anchors: HashMap<NodeId, Anchor>,
+}
+
+/// Where the anchor of a layer is in the window, or `None` if it is not on
+/// screen. A layer can be laid out before its anchor. It is then placed by the
+/// last frame, and again in a next frame if the anchor turns out to have moved.
+#[derive(Default)]
+struct Anchor {
+    bounds: Option<Bounds<Pixels>>,
+    last_bounds: Option<Bounds<Pixels>>,
+    laid_out: bool,
+    used_last_bounds: bool,
 }
 
 #[derive(Default)]
@@ -282,6 +295,9 @@ struct FrameNode {
     fixed_to_window: bool,
     // Parent-owned child bottom-right, relative to its box before its own scroll.
     content_extent: Option<Point<Pixels>>,
+    // Last size sent to an element that listens for `resize`.
+    listens_for_resize: bool,
+    reported_size: Option<gpui::Size<Pixels>>,
 }
 
 impl FrameNode {
@@ -563,18 +579,19 @@ impl RuntimeStateRegistry {
         &self,
         window_id: WindowId,
         id: NodeId,
-        config: TextControlConfig<'_>,
+        config: &TextControlConfig<'_>,
         window: &mut Window,
         cx: &mut Context<T>,
     ) -> TextControlEditor {
-        let TextControlConfig {
+        let &TextControlConfig {
             kind,
-            value,
+            ref value,
             value_revision,
-            placeholder,
+            ref placeholder,
             placeholder_color,
             min_rows,
             max_rows,
+            options,
         } = config;
         let placeholder = text_control_value(kind, placeholder);
         let existing = self
@@ -587,6 +604,8 @@ impl RuntimeStateRegistry {
                 let rows_changed = control.min_rows != min_rows || control.max_rows != max_rows;
                 let placeholder_changed = control.placeholder != placeholder;
                 let placeholder_color_changed = control.placeholder_color != placeholder_color;
+                let options_changed = control.options != options;
+                control.options = options;
                 control.value_revision = value_revision;
                 control.min_rows = min_rows;
                 control.max_rows = max_rows;
@@ -598,6 +617,7 @@ impl RuntimeStateRegistry {
                     rows_changed,
                     placeholder_changed,
                     placeholder_color_changed,
+                    options_changed,
                 )
             });
         if let Some((
@@ -606,8 +626,20 @@ impl RuntimeStateRegistry {
             rows_changed,
             placeholder_changed,
             placeholder_color_changed,
+            options_changed,
         )) = existing
         {
+            if options_changed {
+                match &editor {
+                    TextControlEditor::Input(editor) => editor.update(cx, |editor, cx| {
+                        set_options(editor, options, cx);
+                        editor.set_masked(options.masked, window, cx);
+                    }),
+                    TextControlEditor::Textarea(editor) => {
+                        editor.update(cx, |editor, cx| set_options(editor, options, cx))
+                    }
+                }
+            }
             if placeholder_color_changed {
                 let style = text_control_editor_style(placeholder_color, cx);
                 match &editor {
@@ -640,18 +672,20 @@ impl RuntimeStateRegistry {
             }
             if revision_changed {
                 let value = text_control_value(kind, value);
-                let changed = match &editor {
+                // Before the editor changes, because `maxLength` lets text be as
+                // long as this, and it does not limit what code sets.
+                if let Some(control) = self.0.borrow_mut().text_control.get_mut(&id) {
+                    if control.last_value != value {
+                        control.last_value.clone_from(&value);
+                        control.dirty = false;
+                    }
+                }
+                match &editor {
                     TextControlEditor::Input(editor) => {
                         sync_editor_value(editor, &value, window, cx)
                     }
                     TextControlEditor::Textarea(editor) => {
                         sync_editor_value(editor, &value, window, cx)
-                    }
-                };
-                if changed {
-                    if let Some(control) = self.0.borrow_mut().text_control.get_mut(&id) {
-                        control.last_value = value;
-                        control.dirty = false;
                     }
                 }
             }
@@ -671,6 +705,9 @@ impl RuntimeStateRegistry {
                     editor.set_value(value.clone(), window, cx);
                     editor.set_placeholder(placeholder.clone(), window, cx);
                     editor.set_editor_style(editor_style.clone());
+                    set_options(&mut editor, options, cx);
+                    editor.set_masked(options.masked, window, cx);
+                    limit_length(&mut editor, runtime.clone(), id, cx);
                     editor
                 });
                 let events = subscribe_text_control_events(
@@ -687,6 +724,7 @@ impl RuntimeStateRegistry {
                     editor.set_value(value.clone(), window, cx);
                     editor.set_placeholder(placeholder.clone(), window, cx);
                     editor.set_editor_style(editor_style.clone());
+                    set_options(&mut editor, options, cx);
                     editor
                 });
                 let events = subscribe_text_control_events(
@@ -704,6 +742,7 @@ impl RuntimeStateRegistry {
                 placeholder_color,
                 min_rows,
                 max_rows,
+                options,
                 last_value: value,
                 dirty: false,
                 _events: events,
@@ -718,6 +757,12 @@ impl RuntimeStateRegistry {
             .text_control
             .get(&id)
             .map(|control| control.editor.clone())
+    }
+
+    /// What a text control contains now, including what the user typed.
+    pub fn typed_text(&self, id: NodeId) -> Option<String> {
+        let state = self.0.borrow();
+        Some(state.text_control.get(&id)?.last_value.clone())
     }
 
     pub fn input(&self, id: NodeId) -> Option<Entity<InputState>> {
@@ -797,6 +842,7 @@ impl RuntimeStateRegistry {
                     .get(id)
                     .is_some_and(|node| node.window_id == window_id)
             });
+            let mut known_anchors = std::mem::take(&mut state.frame.anchors);
             for (&id, node) in tree
                 .nodes
                 .iter()
@@ -805,11 +851,30 @@ impl RuntimeStateRegistry {
                 let frame_node = state.frame.nodes.entry(id).or_default();
                 frame_node.parent = node.parent;
                 frame_node.children.clone_from(&node.children);
-                frame_node.fixed_to_window = matches!(
-                    &node.data,
-                    NodeData::Anchored(config) if config.position.is_some()
-                );
+                frame_node.listens_for_resize =
+                    node.subscriptions & event_bit(NativeEventId::Resize) != 0;
+                frame_node.fixed_to_window = false;
+                if let NodeData::Anchored(config) = &node.data {
+                    frame_node.fixed_to_window =
+                        config.position.is_some() || config.anchor.is_some();
+                    if let Some(anchor) = config.anchor {
+                        let known = known_anchors.remove(&anchor).unwrap_or_default();
+                        state.frame.anchors.entry(anchor).or_insert(known);
+                    }
+                }
             }
+            state.captured_pointer.take_if(|id| {
+                !tree.nodes.get(id).is_some_and(|node| node.capture_pointer)
+                    || !tree.is_displayed(window_id, *id)
+            });
+        }
+        for (&id, anchor) in &mut state.frame.anchors {
+            *anchor = Anchor {
+                last_bounds: anchor.bounds.take(),
+                // A hidden anchor will not report that it has no place.
+                laid_out: !tree.is_displayed(window_id, id),
+                ..Anchor::default()
+            };
         }
         // Layout can change without a tree mutation. Never retain unpainted geometry.
         for node in state.frame.nodes.values_mut() {
@@ -840,6 +905,68 @@ impl RuntimeStateRegistry {
         }
     }
 
+    pub fn is_anchor(&self, id: NodeId) -> bool {
+        self.0.borrow().frame.anchors.contains_key(&id)
+    }
+
+    /// Anchored layers are placed before anything is painted, so their anchors
+    /// report bounds ahead of `record_geometry`.
+    pub fn record_anchor(&self, id: NodeId, bounds: Option<Bounds<Pixels>>) {
+        if let Some(anchor) = self.0.borrow_mut().frame.anchors.get_mut(&id) {
+            anchor.bounds = bounds;
+            anchor.laid_out = true;
+        }
+    }
+
+    pub fn anchor_bounds(&self, id: NodeId) -> Option<Bounds<Pixels>> {
+        let mut state = self.0.borrow_mut();
+        let anchor = state.frame.anchors.get_mut(&id)?;
+        if anchor.laid_out {
+            return anchor.bounds;
+        }
+        anchor.used_last_bounds = true;
+        anchor.last_bounds
+    }
+
+    pub(crate) fn with_modals<R>(&self, update: impl FnOnce(&mut Vec<OpenModal>) -> R) -> R {
+        update(&mut self.0.borrow_mut().modals)
+    }
+
+    pub fn captured_pointer(&self) -> Option<NodeId> {
+        self.0.borrow().captured_pointer
+    }
+
+    pub fn set_captured_pointer(&self, id: Option<NodeId>) {
+        self.0.borrow_mut().captured_pointer = id;
+    }
+
+    /// Whether a capturing element got the release that is being dispatched
+    /// outside its own area. Returns the previous value.
+    pub fn set_released_outside(&self, released: bool) -> bool {
+        std::mem::replace(&mut self.0.borrow_mut().released_outside, released)
+    }
+
+    /// Returns whether this changed.
+    pub fn set_dragged_over(&self, id: NodeId, inside: bool) -> bool {
+        let mut state = self.0.borrow_mut();
+        if inside {
+            state.dragged_over.insert(id)
+        } else {
+            state.dragged_over.remove(&id)
+        }
+    }
+
+    pub fn take_dragged_over(&self) -> Vec<NodeId> {
+        let mut ids: Vec<_> = self.0.borrow_mut().dragged_over.drain().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Returns the previous target.
+    pub fn set_drop_target(&self, id: Option<NodeId>) -> Option<NodeId> {
+        std::mem::replace(&mut self.0.borrow_mut().drop_target, id)
+    }
+
     pub fn enqueue_layout(&self, operation: LayoutOperation) {
         match &operation {
             LayoutOperation::Scroll(id, overflow, ..)
@@ -854,7 +981,7 @@ impl RuntimeStateRegistry {
     }
 
     pub fn finish_frame(&self, generation: u64) -> bool {
-        let (completions, changed_scrolls, window_id, rerender) = {
+        let (completions, changed_scrolls, changed_sizes, window_id, rerender) = {
             let mut state = self.0.borrow_mut();
             if state.generation != generation {
                 return false;
@@ -891,6 +1018,11 @@ impl RuntimeStateRegistry {
                 }
             }
             rerender |= !state.pending.is_empty();
+            rerender |= state
+                .frame
+                .anchors
+                .values()
+                .any(|anchor| anchor.used_last_bounds && anchor.bounds != anchor.last_bounds);
 
             let mut changed_scrolls = Vec::new();
             for (&id, scroll) in &mut state.scroll {
@@ -900,9 +1032,23 @@ impl RuntimeStateRegistry {
                     changed_scrolls.push((id, offset));
                 }
             }
+            let mut changed_sizes = Vec::new();
+            for (&id, node) in &mut state.frame.nodes {
+                let Some(bounds) = node.bounds.filter(|_| node.listens_for_resize) else {
+                    // Showing it again reports its size again.
+                    node.reported_size = None;
+                    continue;
+                };
+                if node.reported_size != Some(bounds.size) {
+                    node.reported_size = Some(bounds.size);
+                    changed_sizes.push((id, bounds.size));
+                }
+            }
+            changed_sizes.sort_unstable_by_key(|(id, _)| *id);
             (
                 completions,
                 changed_scrolls,
+                changed_sizes,
                 state.frame.window_id,
                 rerender,
             )
@@ -914,6 +1060,16 @@ impl RuntimeStateRegistry {
         if let Some(window_id) = window_id {
             for (id, offset) in changed_scrolls {
                 emit_scroll_event(window_id, id, offset);
+            }
+            for (id, size) in changed_sizes {
+                events::emit(
+                    window_id,
+                    events::NativeEventPayload::resize(
+                        id,
+                        f32::from(size.width).into(),
+                        f32::from(size.height).into(),
+                    ),
+                );
             }
         }
         rerender
@@ -928,7 +1084,10 @@ impl RuntimeStateRegistry {
                 state.text_control.remove(id);
                 state.scroll.remove(id);
                 state.frame.nodes.remove(id);
+                state.dragged_over.remove(id);
             }
+            state.captured_pointer.take_if(|id| ids.contains(id));
+            state.drop_target.take_if(|id| ids.contains(id));
             if state
                 .text_selection
                 .as_ref()
@@ -974,6 +1133,10 @@ impl RuntimeStateRegistry {
         state.pending.clear();
         state.frame = FrameLayout::default();
         state.prepared_revision = None;
+        state.modals.clear();
+        state.captured_pointer = None;
+        state.dragged_over.clear();
+        state.drop_target = None;
     }
 }
 
@@ -997,14 +1160,12 @@ fn sync_editor_value<M: InputModeKind + 'static>(
     value: &str,
     window: &mut Window,
     cx: &mut App,
-) -> bool {
-    if editor.read(cx).value().as_ref() == value {
-        return false;
+) {
+    if editor.read(cx).value().as_ref() != value {
+        editor.update(cx, |editor, cx| {
+            editor.set_value(value.to_owned(), window, cx)
+        });
     }
-    editor.update(cx, |editor, cx| {
-        editor.set_value(value.to_owned(), window, cx)
-    });
-    true
 }
 
 fn set_editor_selection<M: InputModeKind + 'static>(
@@ -1094,6 +1255,43 @@ fn subscribe_text_control_events<T: 'static, M: InputModeKind + 'static>(
         drop(state);
         emit_text_event(window_id, id, event, value);
     })
+}
+
+fn set_options<M: InputModeKind + 'static>(
+    editor: &mut InputBaseState<M>,
+    options: TextControlOptions,
+    cx: &mut Context<InputBaseState<M>>,
+) {
+    editor.set_disabled(options.disabled, cx);
+    editor.set_readonly(options.read_only, cx);
+}
+
+/// Refuses edits that would make the text longer than `maxLength`. Text that is
+/// already longer can still be shortened.
+fn limit_length(
+    editor: &mut InputState,
+    runtime: Weak<RefCell<RuntimeState>>,
+    id: NodeId,
+    cx: &mut Context<InputState>,
+) {
+    editor.set_validator(
+        move |text, _| {
+            let Some(runtime) = runtime.upgrade() else {
+                return true;
+            };
+            let state = runtime.borrow();
+            let Some(control) = state.text_control.get(&id) else {
+                return true;
+            };
+            let length = |text: &str| text.encode_utf16().count();
+            control.options.max_length.is_none_or(|max| {
+                length(text) <= max
+                    || length(text) < length(&control.last_value)
+                    || text == control.last_value
+            })
+        },
+        cx,
+    );
 }
 
 fn configure_textarea(
@@ -1643,14 +1841,15 @@ mod frame_tests {
                         let editor = runtime.ensure_text_control(
                             1,
                             id,
-                            TextControlConfig {
+                            &TextControlConfig {
                                 kind,
-                                value: &value,
+                                value: value.as_str().into(),
                                 value_revision: 1,
-                                placeholder: "placeholder",
+                                placeholder: "placeholder".into(),
                                 placeholder_color: None,
                                 min_rows: Some(2),
                                 max_rows: Some(4),
+                                options: TextControlOptions::default(),
                             },
                             window,
                             cx,
@@ -1680,14 +1879,15 @@ mod frame_tests {
                         runtime.ensure_text_control(
                             1,
                             id,
-                            TextControlConfig {
+                            &TextControlConfig {
                                 kind,
-                                value: "must not replace the same revision",
+                                value: "must not replace the same revision".into(),
                                 value_revision: 1,
-                                placeholder: "new placeholder",
+                                placeholder: "new placeholder".into(),
                                 placeholder_color: None,
                                 min_rows: Some(3),
                                 max_rows: Some(5),
+                                options: TextControlOptions::default(),
                             },
                             window,
                             cx,

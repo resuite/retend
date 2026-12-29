@@ -15,7 +15,7 @@ GPUI components use native intrinsic elements for layout, controls, images, icon
 | `textarea` | A native multi-line text editor.                | No       |
 | `img`      | A bitmap or full-color image.                   | No       |
 | `svg`      | A single-color vector icon.                     | No       |
-| `audio`    | Non-visual native audio playback.              | No       |
+| `audio`    | Non-visual native audio playback.               | No       |
 | `anchored` | A floating layer for menus, tooltips, and more. | Yes      |
 
 Text is not an element. It is written as ordinary JSX content. Adjacent text nodes, including interpolations such as `Count: {count}`, render as one inline run that wraps with its container.
@@ -24,14 +24,28 @@ Text is not an element. It is written as ordinary JSX content. Adjacent text nod
 
 Every element accepts these props:
 
-| Prop       | Description                                                                                                    |
-| ---------- | -------------------------------------------------------------------------------------------------------------- |
-| `style`    | An author style object, or a Cell holding one. See [GPUI Styling](/docs/gpui-styling).                         |
-| `tabIndex` | The native tab order. Negative values remain focusable from code.                                              |
-| `ref`      | A Cell or callback that receives the element. See [Refs and Imperative Methods](#refs-and-imperative-methods). |
-| `onClick`… | Event handlers. See [GPUI Events](/docs/gpui-events).                                                          |
+| Prop             | Description                                                                                                                                                                          |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `style`          | An author style object, or a Cell holding one. See [GPUI Styling](/docs/gpui-styling).                                                                                               |
+| `tabIndex`       | The native tab order. Negative values remain focusable from code.                                                                                                                    |
+| `ref`            | A Cell or callback that receives the element. See [Refs and Imperative Methods](#refs-and-imperative-methods).                                                                       |
+| `onClick`…       | Event handlers. See [GPUI Events](/docs/gpui-events).                                                                                                                                |
+| `capturePointer` | After a press with the main mouse button, sends every `mousemove` and the `mouseup` to the element until the release, wherever the pointer goes. Useful for sliders and other drags. |
+| `role`, `aria…`  | What screen readers are told about the element. See [Accessibility](#accessibility).                                                                                                 |
 
 Any prop can be a Cell, so values can change reactively.
+
+### Accessibility
+
+`role` and these props mean what their attributes mean in HTML, such as `aria-label` for `ariaLabel`:
+
+`ariaLabel`, `ariaDescription`, `ariaSelected`, `ariaExpanded`, `ariaChecked`, `ariaLevel`, `ariaPosInSet`, `ariaSetSize`, `ariaOrientation`, `ariaValueNow`, `ariaValueMin`, `ariaValueMax`, `ariaValueText`
+
+```tsx
+<div role="checkbox" ariaChecked={checked} ariaLabel="Send me updates" />
+```
+
+`button`, `input`, `textarea`, and images with `alt` text have a role of their own.
 
 ## div
 
@@ -72,7 +86,7 @@ return (
 );
 ```
 
-Setting `disabled` skips the button in Tab traversal, ignores pointer and keyboard activation, and renders it dimmed.
+Setting `disabled` skips the button in Tab traversal, ignores pointer and keyboard activation, and renders it dimmed unless its `style` sets `opacity`.
 
 ## input and textarea
 
@@ -112,6 +126,15 @@ The controls come with default styling: comfortable padding, a 6px corner radius
   }}
 />
 ```
+
+These props change how the user may edit:
+
+| Prop        | Elements            | Description                                                                  |
+| ----------- | ------------------- | ---------------------------------------------------------------------------- |
+| `disabled`  | `input`, `textarea` | Ignores all input, and Tab skips the control.                                |
+| `readOnly`  | `input`, `textarea` | Lets the user select and copy the text, but not change it.                   |
+| `type`      | `input`             | `password` hides the characters.                                             |
+| `maxLength` | `input`             | The longest text the user can type. A paste that would exceed it is refused. |
 
 On macOS and Windows, right-clicking an `input` or `textarea` opens an OS-native editing menu with Cut, Copy, Paste, and Select All. On macOS, spelling corrections come from the system spell checker, and supported systems can add Writing Tools through AppKit. Password-masked values are not shared with these text services. No JSX setup is required. Linux does not yet expose a native editing context menu.
 
@@ -180,18 +203,20 @@ Icons are 16 × 16 by default. `width` and `height` in `style` resize them. `alt
 
 An `anchored` element is a floating layer. It is the primitive behind menus, tooltips, and popovers. Placement is delegated to GPUI instead of being measured in JavaScript.
 
-| Prop         | Description                                                                                                 |
-| ------------ | ----------------------------------------------------------------------------------------------------------- |
-| `side`       | `top`, `right`, `bottom`, or `left`. The side of the parent slot to place the content on.                   |
-| `align`      | `start`, `center`, or `end`. Alignment along that side.                                                     |
-| `gap`        | Distance from the chosen side, in logical pixels.                                                           |
-| `offset`     | An `{ x, y }` adjustment applied after side positioning.                                                    |
-| `position`   | An `{ x, y }` point in window coordinates. Use it instead of `side` and `align` to place the layer exactly. |
-| `fit`        | `snap` (the default) keeps the layer inside the window. `switch` flips the anchor instead.                  |
-| `snapMargin` | The window-edge margin used by `fit="snap"`.                                                                |
-| `deferred`   | Paints the layer above normal content. On by default.                                                       |
-| `priority`   | Ordering between deferred layers.                                                                           |
-| `occlude`    | Whether the layer blocks pointer input to what is behind it. On by default.                                 |
+| Prop         | Description                                                                                                         |
+| ------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `side`       | `top`, `right`, `bottom`, or `left`. The side of the parent slot, or of `anchor`, to place the content on.          |
+| `align`      | `start`, `center`, or `end`. Alignment along that side.                                                             |
+| `gap`        | Distance from the chosen side, in logical pixels.                                                                   |
+| `offset`     | An `{ x, y }` adjustment applied after side positioning.                                                            |
+| `anchor`     | An element to place the content next to, instead of the parent slot.                                                |
+| `modal`      | Keeps keyboard focus inside the layer while it is open.                                                             |
+| `position`   | An `{ x, y }` point in window coordinates. Use it instead of `side` and `align` to place the layer exactly.         |
+| `fit`        | `snap` (the default) moves a layer that would leave the window back inside. `switch` first tries the opposite side. |
+| `snapMargin` | The distance to keep from the window edge when the layer is moved back inside. 8 by default.                        |
+| `deferred`   | Paints the layer above normal content. On by default.                                                               |
+| `priority`   | Ordering between deferred layers.                                                                                   |
+| `occlude`    | Whether the layer blocks pointer input to what is behind it. On by default.                                         |
 
 ```tsx
 function Menu() {
@@ -218,6 +243,25 @@ function Menu() {
 ```
 
 `mousedownoutside` fires when the pointer is pressed anywhere outside the element, which makes it the natural way to dismiss a floating layer.
+
+`anchor` places the layer next to any element in the window, wherever the layer is in the tree. The layer follows the element, and is hidden while the element is not on screen:
+
+```tsx
+const trigger = Cell.source<GpuiButtonElement | null>(null);
+
+return (
+  <div>
+    <button ref={trigger}>Options</button>
+    <anchored anchor={trigger} side="bottom" gap={4} fit="switch">
+      <div>Next to the button</div>
+    </anchored>
+  </div>
+);
+```
+
+`modal` is for dialogs. The layer moves the keyboard focus to the first element in it that Tab reaches, or takes the focus itself. Tab stays inside it, and the focus returns to where it was when the layer closes, as with `showModal()` in a browser.
+
+A layer is laid out against the window, as with `position: fixed`. It is as wide as its content, and `width: '100%'` fills the window.
 
 An `anchored` child stays margin-free. `gap` and `offset` handle spacing, or the child is placed inside a wrapper when layout margin is needed.
 

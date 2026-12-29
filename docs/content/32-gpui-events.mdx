@@ -18,34 +18,38 @@ GPUI elements accept the same camel-case handler props as web Retend, such as `o
 
 ## Handler Props
 
-| Handler                                                                         | Event class           | Elements            |
-| ------------------------------------------------------------------------------- | --------------------- | ------------------- |
-| `onClick`, `onDblClick`, `onContextMenu`                                        | `GpuiMouseEvent`      | all                 |
-| `onMouseDown`, `onMouseUp`, `onMouseMove`                                       | `GpuiMouseEvent`      | all                 |
-| `onMouseEnter`, `onMouseLeave`                                                  | `GpuiMouseEvent`      | all                 |
-| `onMouseDownOutside`                                                            | `GpuiMouseEvent`      | all                 |
-| `onKeyDown`, `onKeyUp`                                                          | `GpuiKeyboardEvent`   | all                 |
-| `onFocus`, `onBlur`                                                             | `GpuiFocusEvent`      | all                 |
-| `onScroll`                                                                      | `GpuiScrollEvent`     | all                 |
-| `onWheel`                                                                       | `GpuiWheelEvent`      | all                 |
-| `onTransitionRun`, `onTransitionStart`, `onTransitionEnd`, `onTransitionCancel` | `GpuiTransitionEvent` | all                 |
-| `onInput`, `onChange`                                                           | `GpuiInputEvent`      | `input`, `textarea` |
-| `onLoad`, `onError`                                                             | `GpuiImageEvent`      | `img`               |
+| Handler                                                                         | Event class              | Elements            |
+| ------------------------------------------------------------------------------- | ------------------------ | ------------------- |
+| `onClick`, `onDblClick`, `onContextMenu`                                        | `GpuiMouseEvent`         | all                 |
+| `onMouseDown`, `onMouseUp`, `onMouseMove`                                       | `GpuiMouseEvent`         | all                 |
+| `onMouseEnter`, `onMouseLeave`                                                  | `GpuiMouseEvent`         | all                 |
+| `onMouseDownOutside`                                                            | `GpuiMouseEvent`         | all                 |
+| `onKeyDown`, `onKeyUp`                                                          | `GpuiKeyboardEvent`      | all                 |
+| `onFocus`, `onBlur`                                                             | `GpuiFocusEvent`         | all                 |
+| `onScroll`                                                                      | `GpuiScrollEvent`        | all                 |
+| `onWheel`                                                                       | `GpuiWheelEvent`         | all                 |
+| `onTransitionRun`, `onTransitionStart`, `onTransitionEnd`, `onTransitionCancel` | `GpuiTransitionEvent`    | all                 |
+| `onResize`                                                                      | `GpuiElementResizeEvent` | all                 |
+| `onDragEnter`, `onDragLeave`, `onDrop`                                          | `GpuiFileDragEvent`      | all                 |
+| `onInput`, `onChange`                                                           | `GpuiInputEvent`         | `input`, `textarea` |
+| `onLoad`, `onError`                                                             | `GpuiImageEvent`         | `img`               |
 
 All event classes are exported from `retend-gpui` for use in type annotations.
 
 ## Event Properties
 
-| Event class           | Properties                                                                                                      |
-| --------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `GpuiMouseEvent`      | `clientX`, `clientY`, `button`, `buttons`, `detail`, `altKey`, `ctrlKey`, `metaKey`, `shiftKey`                 |
-| `GpuiKeyboardEvent`   | `key`, `keyChar`, `repeat`, `altKey`, `ctrlKey`, `metaKey`, `shiftKey`                                          |
-| `GpuiInputEvent`      | `value`                                                                                                         |
-| `GpuiScrollEvent`     | `scrollX`, `scrollY`                                                                                            |
-| `GpuiWheelEvent`      | `deltaX`, `deltaY`, `deltaMode`, `clientX`, `clientY`, `altKey`, `ctrlKey`, `metaKey`, `shiftKey`, `touchPhase` |
-| `GpuiTransitionEvent` | `propertyName`, `elapsedTime`                                                                                   |
-| `GpuiFocusEvent`      | None beyond the base event                                                                                      |
-| `GpuiImageEvent`      | None beyond the base event                                                                                      |
+| Event class              | Properties                                                                                                      |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `GpuiMouseEvent`         | `clientX`, `clientY`, `button`, `buttons`, `detail`, `altKey`, `ctrlKey`, `metaKey`, `shiftKey`                 |
+| `GpuiKeyboardEvent`      | `key`, `keyChar`, `repeat`, `altKey`, `ctrlKey`, `metaKey`, `shiftKey`                                          |
+| `GpuiInputEvent`         | `value`                                                                                                         |
+| `GpuiScrollEvent`        | `scrollX`, `scrollY`                                                                                            |
+| `GpuiWheelEvent`         | `deltaX`, `deltaY`, `deltaMode`, `clientX`, `clientY`, `altKey`, `ctrlKey`, `metaKey`, `shiftKey`, `touchPhase` |
+| `GpuiTransitionEvent`    | `propertyName`, `elapsedTime`                                                                                   |
+| `GpuiElementResizeEvent` | `width`, `height`                                                                                               |
+| `GpuiFileDragEvent`      | `files`                                                                                                         |
+| `GpuiFocusEvent`         | None beyond the base event                                                                                      |
+| `GpuiImageEvent`         | None beyond the base event                                                                                      |
 
 Every event also has the standard `type`, `target`, `currentTarget`, `timeStamp`, `preventDefault()`, and `stopPropagation()`.
 
@@ -77,6 +81,20 @@ function ZoomSurface() {
 ```
 
 Wheel events are non-cancelable because native scrolling runs independently of JavaScript delivery. `preventDefault()` and `onWheel--prevent` do not suppress native scrolling. Use a surface without scrollable overflow for wheel-driven zoom or panning.
+
+### Resize events
+
+`onResize` receives the size of the element when it is first laid out, and again whenever that size changes, like a `ResizeObserver` in a browser.
+
+### File events
+
+`onDragEnter`, `onDragLeave`, and `onDrop` report files dragged in from other applications. A drop goes to the innermost element with `onDrop`. `files` holds their absolute paths:
+
+```tsx
+<div onDrop={(event) => upload(event.files)}>Drop files here</div>
+```
+
+To let the user pick files in a dialog, use [`showOpenDialog()`](/docs/gpui-windows#file-dialog).
 
 ### Keyboard events
 
@@ -112,6 +130,8 @@ Retend runs capture, target, and bubble phases over the logical node tree, as in
 - `mouseenter` and `mouseleave`
 - `focus` and `blur`
 - `scroll`
+- `resize`
+- `dragenter`, `dragleave`, and `drop`
 - `load` and `error`
 - `mousedownoutside`
 

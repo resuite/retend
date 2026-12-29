@@ -34,7 +34,9 @@ import { runtimeGpuiSystem } from './system.js';
 import {
   validateGpuiWindowOptions,
   validateGpuiMenuOptions,
+  validateGpuiOpenDialogOptions,
   type GpuiMenuOptions,
+  type GpuiOpenDialogOptions,
   type GpuiWindowOptions,
 } from './window.js';
 
@@ -151,6 +153,21 @@ export class GpuiHost extends EventTarget {
             ? { separator: true }
             : { id: item.id, label: item.label, disabled: item.disabled }
         )
+      )
+    );
+  }
+
+  async showOpenDialog(
+    options: GpuiOpenDialogOptions = {}
+  ): Promise<string[] | null> {
+    validateGpuiOpenDialogOptions(options);
+    const { files, directories = false, multiple = false } = options;
+    return this.#query((binding) =>
+      binding.showOpenDialog(
+        files ?? !directories,
+        directories,
+        multiple,
+        options.buttonLabel
       )
     );
   }

@@ -84,6 +84,26 @@ describe('Retend-owned native bridge', () => {
     ).rejects.toThrow('Menu coordinates');
   });
 
+  it('fills in and checks the options of the file dialog', async () => {
+    const host = createHost(false);
+    const binding = loadNativeAddon().NativeRendererBinding.prototype;
+    const showOpenDialog = vi
+      .spyOn(binding, 'showOpenDialog')
+      .mockResolvedValue(null);
+
+    await host.showOpenDialog();
+    await host.showOpenDialog({ directories: true, buttonLabel: 'Choose' });
+    await host.showOpenDialog({ files: true, directories: true });
+    expect(showOpenDialog.mock.calls).toEqual([
+      [true, false, false, undefined],
+      [false, true, false, 'Choose'],
+      [true, true, false, undefined],
+    ]);
+    await expect(host.showOpenDialog({ files: false })).rejects.toThrow(
+      'files or directories'
+    );
+  });
+
   it('flushes synchronous mutations in one queued microtask', async () => {
     const host = createHost();
     const node = host.createText('batched');

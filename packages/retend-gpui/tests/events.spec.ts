@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   GpuiFocusEvent,
+  GpuiElementResizeEvent,
+  GpuiFileDragEvent,
   GpuiResourceEvent,
   GpuiInputEvent,
   GpuiKeyboardEvent,
@@ -456,6 +458,36 @@ describe('Retend GPUI event dispatch', () => {
     expect(error).toBeInstanceOf(GpuiResourceEvent);
     expect(error.type).toBe('error');
     expect(error.bubbles).toBe(false);
+  });
+
+  it('creates resize and file drag events for the listening element only', () => {
+    const base = {
+      targetId: 1,
+      timeStamp: 5,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+    };
+    const resize = createNativeEvent({
+      ...base,
+      eventId: NativeEventId.Resize,
+      width: 40,
+      height: 20,
+    });
+    expect(resize).toBeInstanceOf(GpuiElementResizeEvent);
+    expect(resize).toMatchObject({ width: 40, height: 20, bubbles: false });
+
+    for (const [eventId, type] of [
+      [NativeEventId.DragEnter, 'dragenter'],
+      [NativeEventId.DragLeave, 'dragleave'],
+      [NativeEventId.Drop, 'drop'],
+    ] as const) {
+      const files = ['/tmp/a.txt'];
+      const event = createNativeEvent({ ...base, eventId, files });
+      expect(event).toBeInstanceOf(GpuiFileDragEvent);
+      expect(event).toMatchObject({ type, files, bubbles: false });
+    }
   });
 
   it('uses the shared resource event for audio completion', () => {

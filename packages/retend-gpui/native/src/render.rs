@@ -1,21 +1,22 @@
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{
-    actions, anchored, deferred, div, img, prelude::*, px, relative, Anchor, AnyElement, App,
+    actions, deferred, div, img, prelude::*, px, relative, AccessibleAction, AnyElement, App,
     Bounds, ClickEvent, DispatchPhase, Element, ElementId, GlobalElementId, ImageCacheError,
     ImageSource, InspectorElementId, KeyBinding, KeyDownEvent, KeyUpEvent, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, Point, Resource,
-    Role, StyledImage, Text, Window,
+    StyledImage, Text, Window,
 };
 
 use crate::{
     events,
+    placement::FloatingLayer,
     protocol_generated::NativeEventId,
     runtime_state::RuntimeStateRegistry,
-    style::{OverflowValue, UserSelectValue},
+    style::UserSelectValue,
     tree::{
-        event_bit, AnchoredAlign, AnchoredConfig, AnchoredFit, AnchoredSide, ImageLocation,
-        ImageObjectFit, NativeTree, NodeData, NodeId, WindowId,
+        event_bit, ImageLocation, ImageObjectFit, NativeNode, NativeTree, NodeData, NodeId,
+        WindowId,
     },
     wheel,
 };
@@ -31,20 +32,40 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("shift-tab", FocusPrevious, Some("Input")),
         KeyBinding::new("secondary-c", Copy, Some("RetendTextSelection")),
     ]);
-    cx.on_action::<FocusNext>(|_, cx| {
-        if let Some(window) = cx.active_window() {
-            cx.defer(move |cx| {
-                _ = window.update(cx, |_, window, cx| window.focus_next(cx));
-            });
-        }
+    cx.on_action::<FocusNext>(|_, cx| move_focus(true, cx));
+    cx.on_action::<FocusPrevious>(|_, cx| move_focus(false, cx));
+    cx.intercept_keystrokes(emit_focused_key_down).detach();
+}
+
+fn move_focus(forward: bool, cx: &mut App) {
+    let Some(window) = cx.active_window() else {
+        return;
+    };
+    cx.defer(move |cx| {
+        _ = window.update(cx, |_, window, cx| {
+            let modal = crate::platform::window_runtime(window, cx)
+                .and_then(|(_, runtime)| crate::focus_scope::top_modal(&runtime));
+            crate::focus_scope::move_focus(modal, forward, window, cx);
+        });
     });
-    cx.on_action::<FocusPrevious>(|_, cx| {
-        if let Some(window) = cx.active_window() {
-            cx.defer(move |cx| {
-                _ = window.update(cx, |_, window, cx| window.focus_prev(cx));
-            });
-        }
-    });
+}
+
+/// Emits `keydown` before GPUI matches the key against its own shortcuts. Those
+/// consume the key, and element listeners would then never see, for example, an
+/// arrow key pressed in a text field.
+fn emit_focused_key_down(event: &gpui::KeystrokeEvent, window: &mut Window, cx: &mut App) {
+    let Some((window_id, runtime)) = crate::platform::window_runtime(window, cx) else {
+        return;
+    };
+    if let Some(id) = runtime
+        .focused_node(None, window, cx)
+        .filter(|&id| event_interest(window_id, id, NativeEventId::KeyDown))
+    {
+        events::emit(
+            window_id,
+            events::key_event(NativeEventId::KeyDown, id, &event.keystroke, event.is_held),
+        );
+    }
 }
 
 pub(crate) fn root_container() -> gpui::Div {
@@ -170,7 +191,7 @@ fn emit_mouse_down(
 macro_rules! bubbling_events {
     ($($handler:ident($window_id:ident, $id:ident, $event:ident: $ty:ty $(, $window:ident: $window_ty:ty)?):
         $kind:ident $(before $before:block)? => $payload:expr;)+) => {
-        $(fn $handler($window_id: WindowId, $id: NodeId, $event: &$ty, $($window: $window_ty,)? cx: &mut App) {
+        $(pub(crate) fn $handler($window_id: WindowId, $id: NodeId, $event: &$ty, $($window: $window_ty,)? cx: &mut App) {
             $($before)?
             if event_interest($window_id, $id, NativeEventId::$kind) {
                 events::emit($window_id, $payload);
@@ -275,37 +296,24 @@ fn is_context_menu_key(keystroke: &gpui::Keystroke) -> bool {
     }
 }
 
+/// `emit_focused_key_down` has reported the key by now. This opens the
+/// keyboard's context menu, and keeps keys that JavaScript saw from going on.
 fn emit_key_down(
     window_id: WindowId,
     target_id: NodeId,
     event: &KeyDownEvent,
     runtime: &RuntimeStateRegistry,
+    window: &Window,
     cx: &mut App,
 ) {
-    // `keydown` and keyboard `contextmenu` share one listener. GPUI calls a
-    // node's key listeners in registration order and stops at the first
-    // `stop_propagation`, so separate listeners would let one event swallow
-    // the other. One listener also keeps web order: `keydown` first.
     let subscriptions = crate::runtime()
         .lock()
         .map(|tree| tree.subscription_mask_in_path(window_id, target_id))
         .unwrap_or_default();
-    let key_down = subscriptions & event_bit(NativeEventId::KeyDown) != 0;
     // Auto-repeat must not reopen the menu on every repeated key-down.
     let context_menu = subscriptions & event_bit(NativeEventId::ContextMenu) != 0
         && !event.is_held
         && is_context_menu_key(&event.keystroke);
-    if key_down {
-        events::emit(
-            window_id,
-            events::key_event(
-                NativeEventId::KeyDown,
-                target_id,
-                &event.keystroke,
-                event.is_held,
-            ),
-        );
-    }
     if context_menu {
         // No pointer is involved, so anchor at the bottom-left of the target's
         // painted client box (the rect `measure` reports, transforms
@@ -329,7 +337,11 @@ fn emit_key_down(
             ),
         }
     }
-    if key_down || context_menu {
+    // A text control types the character only if the key goes on.
+    let typing = runtime
+        .focused_node(None, window, cx)
+        .is_some_and(|id| runtime.text_control(id).is_some());
+    if context_menu || (!typing && subscriptions & event_bit(NativeEventId::KeyDown) != 0) {
         cx.stop_propagation();
     }
 }
@@ -375,7 +387,7 @@ macro_rules! with_mouse_buttons {
     };
 }
 
-/// Stops presses on a disabled button from reaching the listeners of its
+/// Stops presses on a disabled control from reaching the listeners of its
 /// ancestors. Its children's listeners run first and emit nothing, since
 /// their paths have no press events (see `DISABLED_PRESS_EVENTS`). A
 /// `contextmenu` is not a press and still fires.
@@ -383,6 +395,7 @@ fn swallow_presses<T: StatefulInteractiveElement>(
     mut element: T,
     window_id: WindowId,
     id: NodeId,
+    runtime: &RuntimeStateRegistry,
 ) -> T {
     for button in [
         MouseButton::Left,
@@ -391,10 +404,13 @@ fn swallow_presses<T: StatefulInteractiveElement>(
         MouseButton::Navigate(NavigationDirection::Back),
         MouseButton::Navigate(NavigationDirection::Forward),
     ] {
+        let runtime = runtime.clone();
         element = element
             .on_mouse_down(button, move |event, window, cx| {
+                // An element around the control does not get this press either.
+                runtime.set_captured_pointer(None);
                 // Emits only a press-triggered contextmenu: the path of a
-                // disabled button has no mouse down and no outside targets.
+                // disabled control has no mouse down and no outside targets.
                 emit_mouse_down(window_id, id, event, window, cx);
                 cx.stop_propagation();
             })
@@ -405,20 +421,28 @@ fn swallow_presses<T: StatefulInteractiveElement>(
 
 fn with_native_events<T: StatefulInteractiveElement>(
     mut element: T,
-    interest: EventInterest,
-    window_id: WindowId,
+    node: &NativeNode,
     id: NodeId,
-    runtime: &RuntimeStateRegistry,
+    interest: EventInterest,
     pseudo: PseudoInterest,
+    runtime: &RuntimeStateRegistry,
 ) -> T {
+    let window_id = node.window_id;
     if let Some(focus) = runtime.tracked_focus_handle(id) {
         element = element.track_focus(&focus);
     } else if let Some(focus) = runtime.external_focus_handle(id) {
-        element = element.on_any_mouse_down(move |_, window, cx| {
-            focus.focus(window, cx);
-            // Keeps an ancestor from taking the focus back on this press.
-            window.prevent_default();
-        });
+        let requested = focus.clone();
+        element = element
+            .on_any_mouse_down(move |_, window, cx| {
+                focus.focus(window, cx);
+                // Keeps an ancestor from taking the focus back on this press.
+                window.prevent_default();
+            })
+            // The editor inside tracks the focus, and screen readers do not
+            // see it, so the element answers for it.
+            .on_a11y_action(AccessibleAction::Focus, move |_, window, cx| {
+                requested.focus(window, cx)
+            });
     }
     if let Some(scroll) = runtime.scroll_handle(id) {
         element = element.track_scroll(&scroll);
@@ -470,22 +494,23 @@ fn with_native_events<T: StatefulInteractiveElement>(
         element =
             element.on_hover(move |hovered, window, _| emit_hover(window_id, id, *hovered, window));
     }
-    if interest.has(NativeEventId::KeyDown) || interest.has(NativeEventId::ContextMenu) {
+    // A text control reports its keys itself, before it handles them.
+    let reports_keys =
+        interest.has(NativeEventId::KeyDown) && !matches!(node.data, NodeData::TextControl { .. });
+    if reports_keys || interest.has(NativeEventId::ContextMenu) {
         let runtime = runtime.clone();
-        element = element
-            .on_key_down(move |event, _, cx| emit_key_down(window_id, id, event, &runtime, cx));
+        element = element.on_key_down(move |event, window, cx| {
+            emit_key_down(window_id, id, event, &runtime, window, cx)
+        });
     }
     if interest.has(NativeEventId::KeyUp) {
         element = element.on_key_up(move |event, _, cx| emit_key_up(window_id, id, event, cx));
     }
-    element
-}
-
-/// The accessible name for `img`/`svg`, following HTML's `alt` rule: missing
-/// or empty `alt` marks the element decorative, so it gets no image role
-/// and stays out of the accessibility tree.
-fn accessible_label(alt: Option<&str>) -> Option<&str> {
-    alt.filter(|alt| !alt.is_empty())
+    let typed = match &node.data {
+        NodeData::TextControl { .. } => runtime.typed_text(id),
+        _ => None,
+    };
+    node.accessibility.apply(element, &node.data, typed)
 }
 
 /// `file:` sources load from disk; everything else is a URI.
@@ -511,65 +536,13 @@ fn to_gpui_object_fit(value: ImageObjectFit) -> gpui::ObjectFit {
     }
 }
 
-fn anchored_anchor(config: &AnchoredConfig) -> Anchor {
-    match (config.side, config.align) {
-        (AnchoredSide::Top, AnchoredAlign::Start) => Anchor::BottomLeft,
-        (AnchoredSide::Top, AnchoredAlign::Center) => Anchor::BottomCenter,
-        (AnchoredSide::Top, AnchoredAlign::End) => Anchor::BottomRight,
-        (AnchoredSide::Right, AnchoredAlign::Start) => Anchor::TopLeft,
-        (AnchoredSide::Right, AnchoredAlign::Center) => Anchor::LeftCenter,
-        (AnchoredSide::Right, AnchoredAlign::End) => Anchor::BottomLeft,
-        (AnchoredSide::Bottom, AnchoredAlign::Start) => Anchor::TopLeft,
-        (AnchoredSide::Bottom, AnchoredAlign::Center) => Anchor::TopCenter,
-        (AnchoredSide::Bottom, AnchoredAlign::End) => Anchor::TopRight,
-        (AnchoredSide::Left, AnchoredAlign::Start) => Anchor::TopRight,
-        (AnchoredSide::Left, AnchoredAlign::Center) => Anchor::RightCenter,
-        (AnchoredSide::Left, AnchoredAlign::End) => Anchor::BottomRight,
-    }
-}
-
-fn anchored_offset(config: &AnchoredConfig) -> Point<Pixels> {
-    let (x, y) = match config.side {
-        AnchoredSide::Top => (0.0, -config.gap),
-        AnchoredSide::Right => (config.gap, 0.0),
-        AnchoredSide::Bottom => (0.0, config.gap),
-        AnchoredSide::Left => (-config.gap, 0.0),
-    };
-    gpui::point(gpui::px(x + config.offset.0), gpui::px(y + config.offset.1))
-}
-
-fn wrap_at_anchor_slot(layer: AnyElement, config: &AnchoredConfig) -> AnyElement {
-    let wrapper = match config.side {
-        AnchoredSide::Top => div().absolute().top_0(),
-        AnchoredSide::Right => div().absolute().right_0(),
-        AnchoredSide::Bottom => div().absolute().bottom_0(),
-        AnchoredSide::Left => div().absolute().left_0(),
-    };
-    let wrapper = match (config.side, config.align) {
-        (AnchoredSide::Top | AnchoredSide::Bottom, AnchoredAlign::Start) => {
-            wrapper.left_0().size_0()
-        }
-        (AnchoredSide::Top | AnchoredSide::Bottom, AnchoredAlign::Center) => {
-            wrapper.left(gpui::relative(0.5)).size_0()
-        }
-        (AnchoredSide::Top | AnchoredSide::Bottom, AnchoredAlign::End) => {
-            wrapper.right_0().size_0()
-        }
-        (AnchoredSide::Left | AnchoredSide::Right, AnchoredAlign::Start) => {
-            wrapper.top_0().size_0()
-        }
-        (AnchoredSide::Left | AnchoredSide::Right, AnchoredAlign::Center) => {
-            wrapper.top(gpui::relative(0.5)).size_0()
-        }
-        (AnchoredSide::Left | AnchoredSide::Right, AnchoredAlign::End) => {
-            wrapper.bottom_0().size_0()
-        }
-    };
-    wrapper.child(layer).into_any_element()
-}
-
 /// Default surface for native buttons; author declarations override per field.
-fn button_control_geometry<T: Styled>(element: T) -> T {
+fn button_control_geometry<T: Styled>(element: T, disabled: bool) -> T {
+    let element = if disabled {
+        element.opacity(0.5)
+    } else {
+        element
+    };
     element
         .flex()
         .items_center()
@@ -603,6 +576,7 @@ fn text_control_geometry<T: Styled>(element: T) -> T {
 struct ScrollbarOverlay {
     inner: AnyElement,
     scroll: gpui::ScrollHandle,
+    axis: gpui_base::ScrollbarAxis,
     mode: gpui_base::ScrollbarMode,
     id: NodeId,
 }
@@ -650,6 +624,7 @@ impl Element for ScrollbarOverlay {
         let bounds = self.scroll.bounds();
         let mut scrollbar = gpui_base::Scrollbar::new(&self.scroll)
             .id(("retend-scrollbar", self.id))
+            .axis(self.axis)
             .mode(self.mode)
             .into_any_element();
         scrollbar.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
@@ -687,6 +662,7 @@ enum ObserverPhase {
 enum PaintCallback {
     Finish {
         runtime: RuntimeStateRegistry,
+        window_id: WindowId,
         generation: u64,
     },
     Bounds {
@@ -695,6 +671,9 @@ enum PaintCallback {
         id: NodeId,
         content_scroll_handle: Option<gpui::ScrollHandle>,
         painted_content: Option<Rc<Cell<Option<Point<Pixels>>>>>,
+        is_anchor: bool,
+        /// `pointer-events: none` gives it an empty clip that is not what shows.
+        ignores_pointer: bool,
     },
 }
 
@@ -704,6 +683,7 @@ impl PaintCallback {
             Self::Finish {
                 runtime,
                 generation,
+                ..
             } => {
                 // GPUI suppresses refresh mid-draw, so defer remaining layout work.
                 if runtime.finish_frame(generation) {
@@ -721,6 +701,7 @@ impl PaintCallback {
                 id,
                 content_scroll_handle,
                 painted_content,
+                ..
             } => {
                 let bottom_right = if let Some(handle) = &content_scroll_handle {
                     (0..handle.children_count())
@@ -746,7 +727,7 @@ impl PaintCallback {
 /// own CSS transform composed with its ancestors'. GPUI keeps the matrix
 /// private, but `point_to_window` applies it and is affine, so three probes
 /// recover it exactly (an untransformed element yields the unit matrix).
-fn window_transform(window: &Window) -> gpui::TransformationMatrix {
+pub(crate) fn window_transform(window: &Window) -> gpui::TransformationMatrix {
     let origin = window.point_to_window(gpui::point(px(0.0), px(0.0)));
     let x_axis = window.point_to_window(gpui::point(px(1.0), px(0.0))) - origin;
     let y_axis = window.point_to_window(gpui::point(px(0.0), px(1.0))) - origin;
@@ -814,9 +795,43 @@ impl Element for PaintObserver {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if let Some(PaintCallback::Bounds {
+            runtime,
+            id,
+            is_anchor: true,
+            ignores_pointer,
+            ..
+        }) = &self.callback
+        {
+            let clip = window.content_mask().bounds;
+            let on_screen = *ignores_pointer
+                || bounds.left() <= clip.right()
+                    && bounds.right() >= clip.left()
+                    && bounds.top() <= clip.bottom()
+                    && bounds.bottom() >= clip.top();
+            let bounds = on_screen.then(|| window.bounds_to_window(bounds));
+            runtime.record_anchor(*id, bounds);
+        }
         self.inner.prepaint(window, cx);
         if matches!(self.phase, ObserverPhase::Prepaint) {
             self.observe(bounds, window);
+        }
+        if let Some(PaintCallback::Finish {
+            runtime, window_id, ..
+        }) = &self.callback
+        {
+            // Above every floating layer, so that these listeners run last.
+            let (runtime, window_id) = (runtime.clone(), *window_id);
+            let mut end = gpui::canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    crate::file_drop::listen_for_end(window_id, &runtime, window);
+                    crate::pointer_capture::listen_for_end(&runtime, window);
+                },
+            )
+            .into_any_element();
+            end.layout_as_root(gpui::Size::default().map(Pixels::into), window, cx);
+            window.defer_draw(end, Point::default(), usize::MAX, None);
         }
     }
 
@@ -977,6 +992,7 @@ pub fn build_with_runtime(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let window_id = tree.nodes[&id].window_id;
     let selection_focus = runtime_state.ensure_selection_focus(cx);
     let mut resolve_style =
         |id, motion, style| crate::motion::resolve_style(id, motion, style, window, cx);
@@ -986,7 +1002,7 @@ pub fn build_with_runtime(
         runtime_state,
         generation,
         &mut resolve_style,
-        EventInterest::for_node(tree, tree.nodes[&id].window_id, id),
+        EventInterest::for_node(tree, window_id, id),
         SelectionRenderContext {
             mode: UserSelectValue::Text,
             focus: &selection_focus,
@@ -996,6 +1012,7 @@ pub fn build_with_runtime(
         inner,
         PaintCallback::Finish {
             runtime: runtime_state.clone(),
+            window_id,
             generation,
         },
         ObserverPhase::Paint,
@@ -1089,9 +1106,10 @@ where
         subscriptions: interest.subscriptions | node.subscriptions,
         ..interest
     };
-    // Inside a disabled button, presses are swallowed (see the button below),
-    // so its children do not listen for them.
-    let children_interest = if node.is_disabled_button() {
+    let disabled = node.is_disabled_control();
+    // Inside a disabled control, presses are swallowed (see below), so its
+    // children do not listen for them.
+    let children_interest = if disabled {
         EventInterest {
             subscriptions: interest.subscriptions & !crate::tree::DISABLED_PRESS_EVENTS,
             outside_mouse_down: false,
@@ -1107,11 +1125,8 @@ where
         .children
         .iter()
         .any(|child_id| matches!(tree.nodes[child_id].data, NodeData::Text(_)));
-    let tracks_content = has_text_child
-        && !node
-            .style
-            .as_deref()
-            .is_some_and(|style| matches!(style.display, Some(crate::style::DisplayValue::None)));
+    let displayed = node.is_displayed();
+    let tracks_content = has_text_child && displayed;
     let staged_content = (tracks_content && scroll_handle.is_none())
         .then(|| Rc::new(Cell::new(None::<Point<Pixels>>)));
     let painted_content = staged_content.clone();
@@ -1124,7 +1139,7 @@ where
         | NodeData::Anchored(_)
         | NodeData::TextControl { .. } => {
             let element = match &node.data {
-                NodeData::Button => button_control_geometry(div()),
+                NodeData::Button => button_control_geometry(div(), node.disabled),
                 NodeData::Root => root_container().block(),
                 NodeData::TextControl { .. } => text_control_geometry(div().block()),
                 _ => div().block(),
@@ -1134,9 +1149,8 @@ where
                 None => element,
             };
             let button = matches!(node.data, NodeData::Button);
-            let disabled = button && node.disabled;
-            if disabled {
-                element = element.opacity(0.5);
+            if matches!(node.data, NodeData::Anchored(_)) {
+                element = element.absolute();
             }
             element = match &node.data {
                 NodeData::TextControl { kind, .. } => match kind {
@@ -1165,15 +1179,12 @@ where
             };
             if matches!(node.data, NodeData::Root) {
                 let clipboard = runtime_state.clone();
-                let focus = selection.focus.clone();
                 element = element
                     .key_context("RetendTextSelection")
                     .track_focus(selection.focus)
-                    .on_action(move |_: &Copy, window, cx| {
-                        if focus.is_focused(window) {
-                            if let Some(text) = clipboard.selected_plain_text() {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-                            }
+                    .on_action(move |_: &Copy, _, cx| {
+                        if let Some(text) = clipboard.selected_plain_text() {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                         }
                     });
             }
@@ -1187,20 +1198,25 @@ where
                     );
                 });
             }
-            if let NodeData::Anchored(config) = &node.data {
-                if config.occlude {
-                    element = element.occlude();
+            if disabled && !button {
+                // The editor would still take the focus and select text.
+                let mut cover = div()
+                    .id("retend-disabled")
+                    .absolute()
+                    .inset_0()
+                    .cursor_default();
+                if let Some(cursor) = element.style().mouse_cursor {
+                    cover = cover.cursor(cursor);
                 }
+                element = element.child(swallow_presses(cover, window_id, id, runtime_state));
             }
-            let interest = if button {
-                if disabled {
-                    children_interest
-                } else {
-                    EventInterest {
-                        // GPUI only maps Enter/Space to a click when a click listener exists.
-                        subscriptions: interest.subscriptions | event_bit(NativeEventId::Click),
-                        ..interest
-                    }
+            let interest = if disabled {
+                children_interest
+            } else if button {
+                EventInterest {
+                    // GPUI only maps Enter/Space to a click when a click listener exists.
+                    subscriptions: interest.subscriptions | event_bit(NativeEventId::Click),
+                    ..interest
                 }
             } else {
                 interest
@@ -1214,20 +1230,21 @@ where
             if button
                 || interest.any()
                 || runtime_state.is_interactive(id)
+                || !node.accessibility.is_empty()
                 || pseudo.hover
                 || pseudo.active
                 || matches!(node.data, NodeData::TextControl { .. } | NodeData::Root)
             {
                 let element = with_native_events(
                     element.id(ElementId::Integer(u64::from(id))),
-                    interest,
-                    node.window_id,
+                    node,
                     id,
-                    runtime_state,
+                    interest,
                     pseudo,
+                    runtime_state,
                 );
                 let element = if disabled {
-                    swallow_presses(element, node.window_id, id)
+                    swallow_presses(element, node.window_id, id, runtime_state)
                 } else {
                     element
                 };
@@ -1240,8 +1257,8 @@ where
         NodeData::Image {
             src,
             object_fit,
-            alt,
             location,
+            ..
         } => {
             let source = src
                 .as_deref()
@@ -1259,16 +1276,13 @@ where
             if let Some(object_fit) = object_fit {
                 image = image.object_fit(to_gpui_object_fit(*object_fit));
             }
-            if let Some(label) = accessible_label(alt.as_deref()) {
-                image = image.role(Role::Image).aria_label(label.to_string());
-            }
             let image = with_native_events(
                 image.id(ElementId::Integer(u64::from(id))),
-                interest,
-                node.window_id,
+                node,
                 id,
-                runtime_state,
+                interest,
                 pseudo,
+                runtime_state,
             );
             match src {
                 Some(src)
@@ -1288,9 +1302,7 @@ where
                 _ => image.into_any_element(),
             }
         }
-        NodeData::Svg {
-            path, alt, content, ..
-        } => {
+        NodeData::Svg { path, content, .. } => {
             // 16px matches body text; author width/height override it. The
             // icon paints in the inherited text color (CSS `currentColor`).
             let mut icon = gpui::svg().size(px(16.));
@@ -1305,15 +1317,21 @@ where
             };
             #[cfg(test)]
             let icon = icon.debug_selector(move || format!("retend-node-{id}"));
-            let mut icon = icon.id(ElementId::Integer(u64::from(id)));
-            if let Some(label) = accessible_label(alt.as_deref()) {
-                icon = icon.role(Role::Image).aria_label(label.to_string());
-            }
-            with_native_events(icon, interest, node.window_id, id, runtime_state, pseudo)
-                .into_any_element()
+            with_native_events(
+                icon.id(ElementId::Integer(u64::from(id))),
+                node,
+                id,
+                interest,
+                pseudo,
+                runtime_state,
+            )
+            .into_any_element()
         }
     };
+    let is_anchor = displayed && runtime.is_anchor(id);
     let bounds = PaintCallback::Bounds {
+        is_anchor,
+        ignores_pointer: is_anchor && tree.ignores_pointer(id),
         runtime,
         generation,
         id,
@@ -1326,22 +1344,19 @@ where
         ObserverPhase::Paint
     };
     let element = PaintObserver::new(element, bounds, phase).into_any_element();
-    let mode = match (&node.data, node.style.as_deref()) {
+    let scrollbars = match (&node.data, node.style.as_deref()) {
         (NodeData::Root | NodeData::Container | NodeData::Anchored(_), Some(style))
-            if !matches!(style.display, Some(crate::style::DisplayValue::None)) =>
+            if displayed =>
         {
-            match style.overflow {
-                OverflowValue::Auto => Some(gpui_base::ScrollbarMode::Scrolling),
-                OverflowValue::Scroll => Some(gpui_base::ScrollbarMode::Always),
-                OverflowValue::Visible | OverflowValue::Clip | OverflowValue::Hidden => None,
-            }
+            style.scrollbars()
         }
         _ => None,
     };
-    let element = match (scroll_handle, mode) {
-        (Some(scroll), Some(mode)) => ScrollbarOverlay {
+    let element = match (scroll_handle, scrollbars) {
+        (Some(scroll), Some((axis, mode))) => ScrollbarOverlay {
             inner: element,
             scroll,
+            axis,
             mode,
             id,
         }
@@ -1354,31 +1369,36 @@ where
     } else {
         element
     };
+    let element = if node.capture_pointer {
+        crate::pointer_capture::observe(element, window_id, id, runtime_state.clone())
+    } else {
+        element
+    };
+    let element = if crate::file_drop::has_listener(node.subscriptions) {
+        crate::file_drop::observe(element, window_id, id, runtime_state.clone())
+    } else {
+        element
+    };
+    let element = if matches!(&node.data, NodeData::Anchored(config) if config.occlude) {
+        crate::hit_area::occlude(element)
+    } else {
+        element
+    };
     let element = crate::transform::wrap(element, resolved_style);
     let NodeData::Anchored(config) = &node.data else {
         return element;
     };
-    let mut positioned = anchored()
-        .anchor(anchored_anchor(config))
-        .offset(anchored_offset(config));
-    if let Some((x, y)) = config.position {
-        positioned = positioned.position(gpui::point(gpui::px(x), gpui::px(y)));
-    }
-    if config.fit == AnchoredFit::Snap {
-        positioned = positioned.snap_to_window_with_margin(gpui::px(config.snap_margin));
-    }
-    let layer = positioned.child(element);
-    let layer = if config.deferred {
+    let layer = FloatingLayer {
+        layer: element,
+        config: config.clone(),
+        runtime: runtime_state.clone(),
+    };
+    if config.deferred {
         deferred(layer)
             .with_priority(config.priority)
             .into_any_element()
     } else {
         layer.into_any_element()
-    };
-    if config.position.is_some() {
-        layer
-    } else {
-        wrap_at_anchor_slot(layer, config)
     }
 }
 
@@ -1456,6 +1476,7 @@ mod tests {
     use gpui::{point, px, Context, Modifiers, Render, TestAppContext, Window};
 
     use super::*;
+    use crate::platform::RetendRootView;
     use crate::protocol::{Command, PropertyValue};
     use crate::protocol_generated::{ElementKind, PropertyId, StyleState};
     use crate::runtime_state::{
@@ -1718,35 +1739,6 @@ mod tests {
                 cx,
             );
             build_with_runtime(&tree, 1, &self.runtime_state, generation, window, cx)
-        }
-    }
-
-    struct GlobalTreeTestView {
-        runtime_state: RuntimeStateRegistry,
-        window_id: WindowId,
-        root_id: NodeId,
-    }
-
-    impl Render for GlobalTreeTestView {
-        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let mut tree = crate::runtime()
-                .lock()
-                .expect("global native tree must remain available in render tests");
-            let generation = crate::platform::prepare_frame(
-                &mut tree,
-                &self.runtime_state,
-                self.window_id,
-                window,
-                cx,
-            );
-            build_with_runtime(
-                &tree,
-                self.root_id,
-                &self.runtime_state,
-                generation,
-                window,
-                cx,
-            )
         }
     }
 
@@ -2431,7 +2423,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn anchored_collision_modes_apply_snap_margin_and_switch_anchor(cx: &mut TestAppContext) {
+    fn anchored_collision_modes_apply_snap_margin_and_switch_side(cx: &mut TestAppContext) {
         let tree = Rc::new(RefCell::new(NativeTree::default()));
         let window = tree.borrow_mut().create_window(1).unwrap();
         tree.borrow_mut()
@@ -2512,7 +2504,7 @@ mod tests {
         finish_test_frames(cx);
         assert_eq!(
             cx.debug_bounds("retend-node-2").unwrap().origin,
-            point(viewport.width - px(42.0), viewport.height - px(22.0))
+            point(viewport.width - px(52.0), viewport.height - px(22.0))
         );
     }
 
@@ -2908,11 +2900,7 @@ mod tests {
         let runtime_state = RuntimeStateRegistry::default();
         let (view, cx) = cx.add_window_view({
             let runtime_state = runtime_state.clone();
-            move |_, _| GlobalTreeTestView {
-                runtime_state,
-                window_id: window,
-                root_id,
-            }
+            move |_, _| RetendRootView::for_test(window, runtime_state)
         });
         finish_test_frames(cx);
 
@@ -3013,11 +3001,7 @@ mod tests {
         let runtime_state = RuntimeStateRegistry::default();
         let (view, cx) = cx.add_window_view({
             let runtime_state = runtime_state.clone();
-            move |_, _| GlobalTreeTestView {
-                runtime_state,
-                window_id,
-                root_id,
-            }
+            move |_, _| RetendRootView::for_test(window_id, runtime_state)
         });
         finish_test_frames(cx);
         crate::events::take_test_emitted_events();
@@ -3172,11 +3156,7 @@ mod tests {
         let runtime_state = RuntimeStateRegistry::default();
         let (_view, cx) = cx.add_window_view({
             let runtime_state = runtime_state.clone();
-            move |_, _| GlobalTreeTestView {
-                runtime_state,
-                window_id,
-                root_id,
-            }
+            move |_, _| RetendRootView::for_test(window_id, runtime_state)
         });
         finish_test_frames(cx);
         crate::events::take_test_emitted_events();
@@ -3258,6 +3238,25 @@ mod tests {
             property: PropertyId::TabIndex,
             value: PropertyValue::Number(0.0),
         }
+    }
+
+    #[test]
+    fn disabled_buttons_are_dimmed_unless_their_style_sets_opacity() {
+        use crate::style::NativeStyle;
+
+        let opacity = |disabled, style: NativeStyle| {
+            style
+                .apply(button_control_geometry(div(), disabled))
+                .style()
+                .opacity
+        };
+        assert_eq!(opacity(false, NativeStyle::default()), None);
+        assert_eq!(opacity(true, NativeStyle::default()), Some(0.5));
+        let full = NativeStyle {
+            opacity: Some(1.0),
+            ..Default::default()
+        };
+        assert_eq!(opacity(true, full), Some(1.0));
     }
 
     #[gpui::test]
@@ -3376,11 +3375,7 @@ mod tests {
         let runtime_state = RuntimeStateRegistry::default();
         let (_view, cx) = cx.add_window_view({
             let runtime_state = runtime_state.clone();
-            move |_, _| GlobalTreeTestView {
-                runtime_state,
-                window_id,
-                root_id,
-            }
+            move |_, _| RetendRootView::for_test(window_id, runtime_state)
         });
         finish_test_frames(cx);
         crate::events::take_test_emitted_events();
@@ -4175,10 +4170,695 @@ mod tests {
         assert_eq!(painted_icon_colors(cx).len(), 1);
     }
 
-    #[test]
-    fn empty_or_missing_alt_is_decorative() {
-        assert_eq!(accessible_label(None), None);
-        assert_eq!(accessible_label(Some("")), None);
-        assert_eq!(accessible_label(Some("Done")), Some("Done"));
+    /// Applies `commands` to a window that is already open and paints them.
+    fn update_window(
+        cx: &mut gpui::VisualTestContext,
+        window_id: WindowId,
+        commands: Vec<Command>,
+    ) {
+        crate::runtime()
+            .lock()
+            .unwrap()
+            .apply_commands(window_id, commands)
+            .unwrap();
+        cx.update(|window, _| window.refresh());
+        finish_test_frames(cx);
+    }
+
+    fn set_property(id: NodeId, property: PropertyId, value: PropertyValue) -> Command {
+        Command::SetProperty {
+            id,
+            property,
+            value,
+        }
+    }
+
+    fn create(id: NodeId, kind: ElementKind) -> Command {
+        Command::CreateNode { id, kind }
+    }
+
+    fn focused_node(
+        cx: &mut gpui::VisualTestContext,
+        runtime_state: &RuntimeStateRegistry,
+    ) -> Option<NodeId> {
+        cx.update(|window, cx| runtime_state.focused_node(None, window, cx))
+    }
+
+    #[gpui::test]
+    fn modal_layers_keep_the_focus_and_give_it_back(cx: &mut TestAppContext) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let [opener, modal, first, second, inner, text] =
+            std::array::from_fn(|offset| root_id + 1 + offset as NodeId);
+        let is_modal =
+            |id| set_property(id, PropertyId::AnchoredModal, PropertyValue::Boolean(true));
+        let (window_id, runtime_state, cx) = open_global_window(
+            cx,
+            root_id,
+            vec![
+                create(opener, ElementKind::Button),
+                insert(root_id, opener),
+                create(modal, ElementKind::Anchored),
+                is_modal(modal),
+                create(first, ElementKind::Button),
+                create(second, ElementKind::Button),
+                insert(modal, first),
+                insert(modal, second),
+                create(inner, ElementKind::Anchored),
+                is_modal(inner),
+                container(text),
+                insert(inner, text),
+            ],
+        );
+        cx.update(|window, _| window.activate_window());
+        focus_node(cx, &runtime_state, opener);
+        let press = |cx: &mut gpui::VisualTestContext, key: &str| {
+            cx.simulate_keystrokes(key);
+            finish_test_frames(cx);
+            focused_node(cx, &runtime_state)
+        };
+
+        update_window(cx, window_id, vec![insert(root_id, modal)]);
+        assert_eq!(focused_node(cx, &runtime_state), Some(first));
+        for (key, expected) in [
+            ("tab", second),
+            ("tab", first),
+            ("shift-tab", second),
+            ("shift-tab", first),
+        ] {
+            assert_eq!(press(cx, key), Some(expected), "{key}");
+        }
+
+        // A second modal above takes over. It has the focus itself while Tab
+        // reaches nothing in it.
+        update_window(cx, window_id, vec![insert(root_id, inner)]);
+        assert_eq!(focused_node(cx, &runtime_state), Some(inner));
+        assert_eq!(press(cx, "tab"), Some(inner));
+        cx.update(|window, cx| window.blur(cx));
+        assert_eq!(press(cx, "tab"), Some(inner));
+
+        let display = |id, value: &str| {
+            let value = PropertyValue::String(value.into());
+            set_style(id, vec![(PropertyId::Display, value)])
+        };
+        let remove = |child_id| Command::RemoveChild {
+            parent_id: root_id,
+            child_id,
+        };
+        for (command, expected) in [
+            (remove(inner), first),
+            // Hiding a layer closes it, and showing it opens it again.
+            (display(modal, "none"), opener),
+            (display(modal, "block"), first),
+            (
+                set_property(
+                    modal,
+                    PropertyId::AnchoredModal,
+                    PropertyValue::Boolean(false),
+                ),
+                opener,
+            ),
+        ] {
+            update_window(cx, window_id, vec![command]);
+            assert_eq!(focused_node(cx, &runtime_state), Some(expected));
+        }
+
+        // The first element in tab order gets the focus, wherever it was before.
+        let modal_prop = set_property(
+            modal,
+            PropertyId::AnchoredModal,
+            PropertyValue::Boolean(true),
+        );
+        let tab_index =
+            |id, index| set_property(id, PropertyId::TabIndex, PropertyValue::Number(index));
+        update_window(
+            cx,
+            window_id,
+            vec![tab_index(opener, 1.0), tab_index(second, 2.0), modal_prop],
+        );
+        assert_eq!(focused_node(cx, &runtime_state), Some(first));
+
+        // A modal that closes below another one leaves its own opener to it.
+        update_window(cx, window_id, vec![insert(root_id, inner)]);
+        update_window(cx, window_id, vec![remove(modal)]);
+        assert_eq!(focused_node(cx, &runtime_state), Some(inner));
+        update_window(cx, window_id, vec![remove(inner)]);
+        assert_eq!(focused_node(cx, &runtime_state), Some(opener));
+
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
+    fn attached_layers_follow_their_anchor(cx: &mut TestAppContext) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let (trigger, layer, content) = (root_id + 1, root_id + 2, root_id + 3);
+        let (window_id, _, cx) = open_global_window(
+            cx,
+            root_id,
+            vec![
+                // The layer comes first in the tree, so its anchor is laid out later.
+                create(layer, ElementKind::Anchored),
+                set_property(
+                    layer,
+                    PropertyId::AnchoredAnchor,
+                    PropertyValue::Number(f64::from(trigger)),
+                ),
+                container(content),
+                set_style(
+                    content,
+                    vec![
+                        (PropertyId::Width, PropertyValue::Number(60.0)),
+                        (PropertyId::Height, PropertyValue::Number(30.0)),
+                    ],
+                ),
+                insert(layer, content),
+                insert(root_id, layer),
+                container(trigger),
+                absolute_box(trigger, 100.0, 100.0, 40.0),
+                insert(root_id, trigger),
+            ],
+        );
+        let below = |cx: &mut gpui::VisualTestContext| {
+            let trigger = node_bounds(cx, trigger);
+            let content = node_bounds(cx, content);
+            assert_eq!(content.left(), trigger.left());
+            assert!(content.top() >= trigger.bottom());
+            content.origin
+        };
+        let before = below(cx);
+
+        update_window(
+            cx,
+            window_id,
+            vec![absolute_box(trigger, 200.0, 150.0, 40.0)],
+        );
+        assert_eq!(below(cx), before + point(px(100.0), px(50.0)));
+
+        // Without `deferred`, the layer is laid out before its anchor.
+        update_window(
+            cx,
+            window_id,
+            vec![
+                set_property(
+                    layer,
+                    PropertyId::AnchoredDeferred,
+                    PropertyValue::Boolean(false),
+                ),
+                absolute_box(trigger, 60.0, 90.0, 40.0),
+            ],
+        );
+        below(cx);
+
+        // An anchor that takes no presses is still on screen.
+        let mut ignored = absolute_box(trigger, 60.0, 90.0, 40.0);
+        if let Command::SetStyle { properties, .. } = &mut ignored {
+            properties.push((
+                PropertyId::PointerEvents,
+                PropertyValue::String("none".into()),
+            ));
+        }
+        update_window(cx, window_id, vec![ignored]);
+        below(cx);
+
+        // The layer goes away with its anchor.
+        let selector: &'static str = Box::leak(format!("retend-node-{content}").into_boxed_str());
+        for style in [
+            vec![(PropertyId::Display, PropertyValue::String("none".into()))],
+            vec![
+                (
+                    PropertyId::Position,
+                    PropertyValue::String("absolute".into()),
+                ),
+                (PropertyId::Top, PropertyValue::Number(-50.0)),
+                (PropertyId::Width, PropertyValue::Number(40.0)),
+                (PropertyId::Height, PropertyValue::Number(40.0)),
+            ],
+        ] {
+            update_window(cx, window_id, vec![set_style(trigger, style)]);
+            assert!(cx.debug_bounds(selector).is_none());
+            update_window(cx, window_id, vec![absolute_box(trigger, 60.0, 90.0, 40.0)]);
+            below(cx);
+        }
+
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
+    fn captured_pointers_report_moves_outside_until_the_release(cx: &mut TestAppContext) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let (target, other) = (root_id + 1, root_id + 2);
+        let (window_id, _, cx) = open_global_window(
+            cx,
+            root_id,
+            vec![
+                container(target),
+                absolute_box(target, 100.0, 100.0, 40.0),
+                set_property(
+                    target,
+                    PropertyId::CapturePointer,
+                    PropertyValue::Boolean(true),
+                ),
+                subscribe(target, NativeEventId::MouseMove),
+                subscribe(target, NativeEventId::MouseUp),
+                insert(root_id, target),
+                container(other),
+                absolute_box(other, 300.0, 100.0, 40.0),
+                subscribe(other, NativeEventId::MouseMove),
+                subscribe(other, NativeEventId::MouseUp),
+                insert(root_id, other),
+            ],
+        );
+        let kinds = [NativeEventId::MouseMove, NativeEventId::MouseUp];
+        let (inside, outside) = (point(px(110.0), px(110.0)), point(px(310.0), px(110.0)));
+        let left = MouseButton::Left;
+        let none = Modifiers::default();
+
+        cx.simulate_mouse_down(inside, left, none);
+        for position in [point(px(120.0), px(110.0)), outside] {
+            cx.simulate_mouse_move(position, left, none);
+            let moved = emitted(&kinds);
+            assert_eq!(
+                moved.iter().filter(|(_, id)| *id == target).count(),
+                1,
+                "{position:?}"
+            );
+        }
+        cx.simulate_mouse_up(outside, left, none);
+        assert_eq!(emitted(&kinds), vec![(NativeEventId::MouseUp, target)]);
+
+        cx.simulate_mouse_move(outside, None, none);
+        assert!(emitted(&kinds).iter().all(|(_, id)| *id == other));
+
+        // The next release is an ordinary one again.
+        cx.simulate_mouse_up(outside, left, none);
+        assert_eq!(emitted(&kinds), vec![(NativeEventId::MouseUp, other)]);
+
+        // Turning the prop off during a drag lets go of the pointer.
+        cx.simulate_mouse_down(inside, left, none);
+        update_window(
+            cx,
+            window_id,
+            vec![set_property(
+                target,
+                PropertyId::CapturePointer,
+                PropertyValue::Null,
+            )],
+        );
+        cx.simulate_mouse_move(outside, left, none);
+        assert_eq!(emitted(&kinds), vec![(NativeEventId::MouseMove, other)]);
+
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
+    fn focused_text_controls_report_each_key_once(cx: &mut TestAppContext) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let (parent, input) = (root_id + 1, root_id + 2);
+        let (window_id, runtime_state, cx) = open_global_window(
+            cx,
+            root_id,
+            vec![
+                container(parent),
+                subscribe(parent, NativeEventId::KeyDown),
+                create(input, ElementKind::Input),
+                subscribe(input, NativeEventId::KeyDown),
+                insert(parent, input),
+                insert(root_id, parent),
+            ],
+        );
+        focus_node(cx, &runtime_state, input);
+
+        // Listening for keys does not keep them from the control.
+        cx.simulate_keystrokes("a b");
+        assert_eq!(runtime_state.typed_text(input).as_deref(), Some("ab"));
+
+        let held = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("down").unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+        };
+        crate::events::take_test_emitted_events();
+        cx.simulate_event(held);
+        let repeats: Vec<_> = crate::events::take_test_emitted_events()
+            .into_iter()
+            .map(|(_, event)| event.repeat)
+            .collect();
+        assert_eq!(repeats, [true]);
+        for key in [
+            "a",
+            "left",
+            "right",
+            "up",
+            "down",
+            "home",
+            "end",
+            "backspace",
+            "enter",
+            "escape",
+            "tab",
+        ] {
+            cx.simulate_keystrokes(key);
+            assert_eq!(
+                emitted(&[NativeEventId::KeyDown]),
+                vec![(NativeEventId::KeyDown, input)],
+                "{key}"
+            );
+            focus_node(cx, &runtime_state, input);
+        }
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
+    fn resize_reports_the_first_size_and_each_change(cx: &mut TestAppContext) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let target = root_id + 1;
+        let (window_id, _, cx) = open_global_window(
+            cx,
+            root_id,
+            vec![
+                container(target),
+                absolute_box(target, 10.0, 10.0, 40.0),
+                insert(root_id, target),
+            ],
+        );
+        let sizes = || -> Vec<(f64, f64)> {
+            crate::events::take_test_emitted_events()
+                .into_iter()
+                .filter(|(_, event)| event.event_id == NativeEventId::Resize as u16)
+                .map(|(_, event)| (event.width, event.height))
+                .collect()
+        };
+        update_window(
+            cx,
+            window_id,
+            vec![subscribe(target, NativeEventId::Resize)],
+        );
+        assert_eq!(sizes(), [(40.0, 40.0)]);
+        update_window(cx, window_id, vec![absolute_box(target, 90.0, 10.0, 40.0)]);
+        assert_eq!(sizes(), []);
+        update_window(cx, window_id, vec![absolute_box(target, 90.0, 10.0, 50.0)]);
+        assert_eq!(sizes(), [(50.0, 50.0)]);
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
+    fn dragged_files_enter_leave_and_drop(cx: &mut TestAppContext) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let target = root_id + 1;
+        let mut commands = vec![
+            container(target),
+            absolute_box(target, 100.0, 100.0, 40.0),
+            insert(root_id, target),
+        ];
+        let kinds = [
+            NativeEventId::DragEnter,
+            NativeEventId::DragLeave,
+            NativeEventId::Drop,
+        ];
+        commands.extend(kinds.map(|kind| subscribe(target, kind)));
+        commands.push(subscribe(target, NativeEventId::MouseMove));
+        let (window_id, _, cx) = open_global_window(cx, root_id, commands);
+        let (inside, outside) = (point(px(110.0), px(110.0)), point(px(20.0), px(20.0)));
+        let files = || -> Vec<(u16, Option<Vec<String>>)> {
+            crate::events::take_test_emitted_events()
+                .into_iter()
+                .map(|(_, event)| (event.event_id, event.files))
+                .collect()
+        };
+        let paths = || Some(vec!["/tmp/a.txt".to_string()]);
+        let drag = |cx: &mut gpui::VisualTestContext| {
+            cx.simulate_event(gpui::FileDropEvent::Entered {
+                position: outside,
+                paths: gpui::ExternalPaths(vec!["/tmp/a.txt".into()].into()),
+            });
+            cx.simulate_event(gpui::FileDropEvent::Pending { position: inside });
+        };
+
+        drag(cx);
+        assert_eq!(files(), [(NativeEventId::DragEnter as u16, paths())]);
+        cx.simulate_event(gpui::FileDropEvent::Pending { position: outside });
+        assert_eq!(files(), [(NativeEventId::DragLeave as u16, paths())]);
+        cx.simulate_event(gpui::FileDropEvent::Pending { position: inside });
+        cx.simulate_event(gpui::FileDropEvent::Submit { position: inside });
+        assert_eq!(
+            files(),
+            [
+                (NativeEventId::DragEnter as u16, paths()),
+                (NativeEventId::Drop as u16, paths()),
+            ]
+        );
+
+        // Leaving the window reports it too.
+        drag(cx);
+        files();
+        cx.simulate_event(gpui::FileDropEvent::Exited);
+        assert_eq!(
+            files(),
+            [(NativeEventId::DragLeave as u16, Some(Vec::new()))]
+        );
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
+    fn dropped_files_go_to_the_innermost_visible_element_that_takes_them(cx: &mut TestAppContext) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let [zone, child, cover] = std::array::from_fn(|offset| root_id + 1 + offset as NodeId);
+        let kinds = [
+            NativeEventId::DragEnter,
+            NativeEventId::DragLeave,
+            NativeEventId::Drop,
+        ];
+        let (window_id, _, cx) = open_global_window(
+            cx,
+            root_id,
+            vec![
+                container(zone),
+                absolute_box(zone, 100.0, 100.0, 80.0),
+                subscribe(zone, NativeEventId::DragEnter),
+                subscribe(zone, NativeEventId::Drop),
+                container(child),
+                absolute_box(child, 0.0, 0.0, 40.0),
+                subscribe(child, NativeEventId::DragEnter),
+                subscribe(child, NativeEventId::DragLeave),
+                insert(zone, child),
+                insert(root_id, zone),
+            ],
+        );
+        let inside = point(px(110.0), px(110.0));
+        let drop = |cx: &mut gpui::VisualTestContext| {
+            cx.simulate_event(gpui::FileDropEvent::Entered {
+                position: inside,
+                paths: gpui::ExternalPaths(vec!["/tmp/a.txt".into()].into()),
+            });
+            cx.simulate_event(gpui::FileDropEvent::Submit { position: inside });
+            emitted(&kinds)
+        };
+        assert_eq!(
+            drop(cx),
+            [
+                (NativeEventId::DragEnter, zone),
+                (NativeEventId::DragEnter, child),
+                (NativeEventId::DragLeave, child),
+                (NativeEventId::Drop, zone),
+            ]
+        );
+
+        // A layer above keeps the files from what it covers.
+        update_window(
+            cx,
+            window_id,
+            vec![
+                create(cover, ElementKind::Anchored),
+                set_property(
+                    cover,
+                    PropertyId::AnchoredPosition,
+                    PropertyValue::Point(0.0, 0.0),
+                ),
+                set_style(
+                    cover,
+                    vec![
+                        (PropertyId::Width, PropertyValue::String("100%".into())),
+                        (PropertyId::Height, PropertyValue::String("100%".into())),
+                    ],
+                ),
+                insert(root_id, cover),
+            ],
+        );
+        let window = cx.update(|window, _| window.viewport_size());
+        assert_eq!(
+            node_bounds(cx, cover),
+            Bounds::new(Point::default(), window)
+        );
+        assert_eq!(drop(cx), []);
+
+        // An element inside the layer can take them itself.
+        update_window(cx, window_id, vec![insert(cover, zone)]);
+        assert_eq!(drop(cx).last(), Some(&(NativeEventId::Drop, zone)));
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
+    fn disabled_text_controls_take_no_focus_or_presses(cx: &mut TestAppContext) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let [button, input, parent] = std::array::from_fn(|offset| root_id + 1 + offset as NodeId);
+        let disabled =
+            |value| set_property(input, PropertyId::Disabled, PropertyValue::Boolean(value));
+        let (window_id, runtime_state, cx) = open_global_window(
+            cx,
+            root_id,
+            vec![
+                container(parent),
+                subscribe(parent, NativeEventId::MouseDown),
+                create(button, ElementKind::Button),
+                create(input, ElementKind::Input),
+                absolute_box(input, 100.0, 100.0, 40.0),
+                // Disabled from the start, before it ever had the focus.
+                disabled(true),
+                insert(parent, button),
+                insert(parent, input),
+                insert(root_id, parent),
+            ],
+        );
+        cx.update(|window, _| window.activate_window());
+        focus_node(cx, &runtime_state, button);
+        cx.simulate_keystrokes("tab");
+        finish_test_frames(cx);
+        assert_eq!(focused_node(cx, &runtime_state), Some(button));
+
+        let press = |cx: &mut gpui::VisualTestContext| {
+            cx.simulate_click(point(px(120.0), px(120.0)), Modifiers::default());
+            finish_test_frames(cx);
+            (
+                focused_node(cx, &runtime_state),
+                emitted(&[NativeEventId::MouseDown]).len(),
+            )
+        };
+        assert_eq!(press(cx), (Some(button), 0));
+
+        update_window(cx, window_id, vec![disabled(false)]);
+        assert_eq!(press(cx), (Some(input), 1));
+
+        // Disabling the focused control takes the focus from it.
+        update_window(cx, window_id, vec![disabled(true)]);
+        assert_eq!(focused_node(cx, &runtime_state), None);
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
+    fn screen_readers_get_roles_names_values_and_the_focused_control(cx: &mut TestAppContext) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let [input, icon, picture, decoration] =
+            std::array::from_fn(|offset| root_id + 1 + offset as NodeId);
+        let string = |value: &str| PropertyValue::String(value.into());
+        let (window_id, runtime_state, cx) = open_global_window(
+            cx,
+            root_id,
+            vec![
+                create(input, ElementKind::Input),
+                set_property(input, PropertyId::AriaLabel, string("Name")),
+                create(icon, ElementKind::Svg),
+                set_property(icon, PropertyId::Role, string("button")),
+                set_property(icon, PropertyId::AriaLabel, string("Close")),
+                create(picture, ElementKind::Image),
+                set_property(picture, PropertyId::Alt, string("A cat")),
+                create(decoration, ElementKind::Image),
+                set_property(decoration, PropertyId::Alt, string("")),
+                insert(root_id, input),
+                insert(root_id, icon),
+                insert(root_id, picture),
+                insert(root_id, decoration),
+            ],
+        );
+        cx.update(|window, _| window.simulate_a11y_activation());
+        focus_node(cx, &runtime_state, input);
+        cx.simulate_input("Ada");
+        finish_test_frames(cx);
+
+        let json = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .unwrap();
+        let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let nodes: Vec<_> = tree["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|node| {
+                let text = |key: &str| node["aria"][key].as_str().unwrap_or_default().to_owned();
+                (text("role"), text("label"), text("value"))
+            })
+            .filter(|(role, ..)| role != "Window")
+            .collect();
+        for expected in [
+            ("TextInput", "Name", "Ada"),
+            ("Button", "Close", ""),
+            ("Image", "A cat", ""),
+        ] {
+            assert!(
+                nodes.iter().any(|(role, label, value)| (
+                    role.as_str(),
+                    label.as_str(),
+                    value.as_str()
+                ) == expected),
+                "{expected:?} in {nodes:?}"
+            );
+        }
+        // A picture without `alt` text is decoration.
+        assert_eq!(nodes.len(), 3);
+        let focus = tree["gpui_focus"].as_str().unwrap();
+        assert_eq!(tree["nodes"][focus]["aria"]["label"], "Name");
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
+    fn text_control_options_limit_what_can_be_typed(cx: &mut TestAppContext) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let input = root_id + 1;
+        let (window_id, runtime_state, cx) = open_global_window(
+            cx,
+            root_id,
+            vec![
+                create(input, ElementKind::Input),
+                subscribe(input, NativeEventId::Input),
+                insert(root_id, input),
+            ],
+        );
+        let set = |cx: &mut gpui::VisualTestContext, property, value| {
+            update_window(cx, window_id, vec![set_property(input, property, value)]);
+            focus_node(cx, &runtime_state, input);
+        };
+        let typed = |cx: &mut gpui::VisualTestContext, text: &str| -> Option<String> {
+            cx.simulate_input(text);
+            crate::events::take_test_emitted_events()
+                .into_iter()
+                .filter(|(_, event)| event.event_id == NativeEventId::Input as u16)
+                .filter_map(|(_, event)| event.value)
+                .next_back()
+        };
+
+        set(cx, PropertyId::MaxLength, PropertyValue::Number(3.0));
+        assert_eq!(typed(cx, "abcd").as_deref(), Some("abc"));
+        // It limits the user, not the application.
+        set(
+            cx,
+            PropertyId::Value,
+            PropertyValue::String("longer".into()),
+        );
+        assert_eq!(runtime_state.typed_text(input).as_deref(), Some("longer"));
+        assert_eq!(typed(cx, "x"), None);
+        // Text that is too long can only become shorter.
+        for expected in [None, Some("longx")] {
+            cx.simulate_keystrokes("shift-left");
+            assert_eq!(typed(cx, "x").as_deref(), expected);
+        }
+        set(cx, PropertyId::Value, PropertyValue::String("abc".into()));
+        set(cx, PropertyId::MaxLength, PropertyValue::Null);
+        assert_eq!(typed(cx, "d").as_deref(), Some("abcd"));
+
+        for property in [PropertyId::ReadOnly, PropertyId::Disabled] {
+            set(cx, property, PropertyValue::Boolean(true));
+            assert_eq!(typed(cx, "e"), None, "{property:?}");
+            set(cx, property, PropertyValue::Boolean(false));
+        }
+        assert_eq!(typed(cx, "e").as_deref(), Some("abcde"));
+        close_global_window(window_id);
     }
 }

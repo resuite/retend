@@ -74,11 +74,11 @@ gpui = { package = "gpui-pre", version = "=0.3.4", default-features = false, fea
 proptest = "1"
 
 [patch.crates-io]
-gpui-pre = { git = "https://github.com/resuite/gpui-pre", rev = "c42da70906aec52639aa3004d4bccd85ab4202f2" }
-gpui-pre-macos = { git = "https://github.com/resuite/gpui-pre", rev = "c42da70906aec52639aa3004d4bccd85ab4202f2" }
-gpui-pre-apple = { git = "https://github.com/resuite/gpui-pre", rev = "c42da70906aec52639aa3004d4bccd85ab4202f2" }
-gpui-pre-wgpu = { git = "https://github.com/resuite/gpui-pre", rev = "c42da70906aec52639aa3004d4bccd85ab4202f2" }
-gpui-pre-windows = { git = "https://github.com/resuite/gpui-pre", rev = "c42da70906aec52639aa3004d4bccd85ab4202f2" }
+gpui-pre = { git = "https://github.com/resuite/gpui-pre", rev = "84f9c5eec6c19dcd94842e2941926518a06f4fd1" }
+gpui-pre-macos = { git = "https://github.com/resuite/gpui-pre", rev = "84f9c5eec6c19dcd94842e2941926518a06f4fd1" }
+gpui-pre-apple = { git = "https://github.com/resuite/gpui-pre", rev = "84f9c5eec6c19dcd94842e2941926518a06f4fd1" }
+gpui-pre-wgpu = { git = "https://github.com/resuite/gpui-pre", rev = "84f9c5eec6c19dcd94842e2941926518a06f4fd1" }
+gpui-pre-windows = { git = "https://github.com/resuite/gpui-pre", rev = "84f9c5eec6c19dcd94842e2941926518a06f4fd1" }
 
 # Debug info dominates the dev target directory. Keep line tables for our own
 # crate (enough for file:line backtraces) and drop it entirely for

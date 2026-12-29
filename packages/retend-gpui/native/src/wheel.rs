@@ -1,12 +1,9 @@
 use std::cell::RefCell;
 
-use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior,
-    InspectorElementId, IntoElement, LayoutId, Pixels, ScrollWheelEvent, Window,
-};
+use gpui::{AnyElement, ScrollWheelEvent};
 
 use crate::{
-    events,
+    events, hit_area,
     tree::{NodeId, WindowId},
 };
 
@@ -18,76 +15,7 @@ thread_local! {
 }
 
 pub(crate) fn observe(inner: AnyElement, window_id: WindowId, id: NodeId) -> AnyElement {
-    WheelObserver {
-        inner,
-        window_id,
-        id,
-    }
-    .into_any_element()
-}
-
-struct WheelObserver {
-    inner: AnyElement,
-    window_id: WindowId,
-    id: NodeId,
-}
-
-impl IntoElement for WheelObserver {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
-impl Element for WheelObserver {
-    type RequestLayoutState = ();
-    type PrepaintState = Hitbox;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.inner.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _request_layout: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Hitbox {
-        self.inner.prepaint(window, cx);
-        window.insert_hitbox(bounds, HitboxBehavior::Normal)
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut (),
-        hitbox: &mut Hitbox,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let hitbox = hitbox.clone();
-        let window_id = self.window_id;
-        let id = self.id;
+    hit_area::wrap(inner, move |hitbox, window| {
         // Capture visits parents before children and back layers before front
         // layers. The last hit is the native target; Retend handles bubbling.
         window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
@@ -104,6 +32,5 @@ impl Element for WheelObserver {
                 }
             }
         });
-        self.inner.paint(window, cx);
-    }
+    })
 }

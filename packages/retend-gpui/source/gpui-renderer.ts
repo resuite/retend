@@ -98,8 +98,18 @@ const POINTER_PROPERTY_RANGE = [
 ] as const;
 const LATER_STYLE_PROPERTY_RANGE = [
   PropertyId.UserSelect,
-  PropertyId.OutlineOffset,
+  PropertyId.ScrollbarWidth,
 ] as const;
+const ACCESSIBILITY_PROPERTY_RANGE = [
+  PropertyId.Role,
+  PropertyId.AriaValueText,
+] as const;
+const TEXT_CONTROL_PROPERTY_BY_KEY = {
+  value: PropertyId.Value,
+  placeholder: PropertyId.Placeholder,
+  disabled: PropertyId.Disabled,
+  readOnly: PropertyId.ReadOnly,
+} as const;
 const IMAGE_PROPERTY_RANGE = [PropertyId.Alt, PropertyId.ObjectFit] as const;
 const AUDIO_PROPERTY_BY_KEY = {
   src: PropertyId.Src,
@@ -130,6 +140,7 @@ const ANCHORED_PROPERTY_BY_KEY = {
   deferred: PropertyId.AnchoredDeferred,
   priority: PropertyId.AnchoredPriority,
   occlude: PropertyId.AnchoredOcclude,
+  modal: PropertyId.AnchoredModal,
 } as const;
 
 function propertyIdInRange(
@@ -1041,6 +1052,14 @@ export class RetendGpuiRenderer implements Renderer<GpuiRenderingTypes> {
         );
         return;
       }
+      if (key === 'anchor') {
+        this.host.setProperty(
+          node.id,
+          PropertyId.AnchoredAnchor,
+          this.#anchorId(value)
+        );
+        return;
+      }
       const anchoredProperty =
         ANCHORED_PROPERTY_BY_KEY[key as keyof typeof ANCHORED_PROPERTY_BY_KEY];
       if (anchoredProperty !== undefined) {
@@ -1055,6 +1074,9 @@ export class RetendGpuiRenderer implements Renderer<GpuiRenderingTypes> {
 
     let property: PropertyIdValue | undefined;
     if (key === 'tabIndex') property = PropertyId.TabIndex;
+    else if (key === 'capturePointer') property = PropertyId.CapturePointer;
+    else if (key === 'role' || key.startsWith('aria'))
+      property = propertyIdInRange(key, ACCESSIBILITY_PROPERTY_RANGE);
     else if (node.tagName === 'img')
       property = propertyIdInRange(key, IMAGE_PROPERTY_RANGE);
     else if (node.tagName === 'svg')
@@ -1064,14 +1086,16 @@ export class RetendGpuiRenderer implements Renderer<GpuiRenderingTypes> {
         AUDIO_PROPERTY_BY_KEY[key as keyof typeof AUDIO_PROPERTY_BY_KEY];
     else if (
       (node.tagName === 'input' || node.tagName === 'textarea') &&
-      key === 'value'
+      key in TEXT_CONTROL_PROPERTY_BY_KEY
     )
-      property = PropertyId.Value;
-    else if (
-      (node.tagName === 'input' || node.tagName === 'textarea') &&
-      key === 'placeholder'
-    )
-      property = PropertyId.Placeholder;
+      property =
+        TEXT_CONTROL_PROPERTY_BY_KEY[
+          key as keyof typeof TEXT_CONTROL_PROPERTY_BY_KEY
+        ];
+    else if (node.tagName === 'input' && key === 'type')
+      property = PropertyId.Type;
+    else if (node.tagName === 'input' && key === 'maxLength')
+      property = PropertyId.MaxLength;
     else if (node.tagName === 'textarea' && key === 'minRows')
       property = PropertyId.MinRows;
     else if (node.tagName === 'textarea' && key === 'maxRows')
@@ -1168,6 +1192,17 @@ export class RetendGpuiRenderer implements Renderer<GpuiRenderingTypes> {
     )
       return;
     target.dispatchEvent(createNativeEvent(payload));
+  }
+
+  #anchorId(value: unknown): number | null {
+    if (value == null) return null;
+    if (!(value instanceof GpuiElement)) {
+      throw new TypeError('anchor must be an element or null.');
+    }
+    if (value.host !== this.host) {
+      throw new TypeError('anchor must be an element of the same window.');
+    }
+    return value.destroyed ? null : value.id;
   }
 
   #bindStyle(node: GpuiElement, value: unknown): void {

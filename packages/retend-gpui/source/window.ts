@@ -86,6 +86,18 @@ export interface GpuiMenuOptions<
   items: Items;
 }
 
+/** What the user can pick in the operating system's file dialog. */
+export interface GpuiOpenDialogOptions {
+  /** Whether files can be picked. Defaults to `true`, unless `directories` is set. */
+  files?: boolean;
+  /** Whether folders can be picked. Defaults to `false`. */
+  directories?: boolean;
+  /** Whether more than one item can be picked. Defaults to `false`. */
+  multiple?: boolean;
+  /** Text of the button that confirms the choice. */
+  buttonLabel?: string;
+}
+
 export type GpuiMenuActionId<Items extends readonly GpuiMenuItem[]> = Extract<
   Items[number],
   { id: string }
@@ -122,6 +134,14 @@ export function validateGpuiMenuOptions(options: GpuiMenuOptions): void {
   }
 }
 
+export function validateGpuiOpenDialogOptions(
+  options: GpuiOpenDialogOptions
+): void {
+  if (options.files === false && !options.directories) {
+    throw new TypeError('A file dialog must allow files or directories.');
+  }
+}
+
 /** Lifecycle-only handle returned from {@link GpuiWindow.open}. */
 export interface GpuiWindowHandle extends EventTarget {
   /** Requests that this native window close. */
@@ -151,6 +171,11 @@ export interface GpuiWindow extends EventTarget {
   showMenu<const Items extends readonly GpuiMenuItem[]>(
     options: GpuiMenuOptions<Items>
   ): Promise<GpuiMenuActionId<Items> | null>;
+  /**
+   * Opens the operating system's file dialog. Resolves to the absolute paths
+   * that were picked, or null on dismissal.
+   */
+  showOpenDialog(options?: GpuiOpenDialogOptions): Promise<string[] | null>;
   /** Requests that this native window close. */
   close(): void;
 }
@@ -253,6 +278,15 @@ export class RuntimeGpuiWindow extends EventTarget implements GpuiWindow {
     return this.host.showMenu(
       options
     ) as Promise<GpuiMenuActionId<Items> | null>;
+  }
+
+  showOpenDialog(options?: GpuiOpenDialogOptions): Promise<string[] | null> {
+    if (this.#disposed) {
+      return Promise.reject(
+        new Error('Cannot open a file dialog on a closed GPUI window.')
+      );
+    }
+    return this.host.showOpenDialog(options);
   }
 
   close(): void {

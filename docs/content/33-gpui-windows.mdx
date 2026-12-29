@@ -112,16 +112,17 @@ The context is typed from the application class. `retend-start` creates `retend-
 
 `useWindow()` returns the native window for the current Retend root:
 
-| Member            | Description                                                                                                      |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `width`, `height` | Read-only Cells that track the content size. They update together on native resize events.                       |
-| `orientation`     | Read-only Cell with `portrait` or `landscape`, derived from `width` and `height`. Square windows are `portrait`. |
-| `title`           | A Cell. Setting it changes the OS window title.                                                                  |
-| `initialPath`     | The route path the window opened on, from the `initialPath` option. It never changes.                            |
-| `open(options)`   | Opens another independent window. Returns a promise of a handle.                                                 |
-| `showMenu(options)` | Shows an OS-native popup menu and resolves to its selected item ID or `null` on dismissal.                         |
-| `close()`         | Requests that this window close.                                                                                 |
-| `host`            | The native host. It dispatches window lifecycle events.                                                          |
+| Member                    | Description                                                                                                      |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `width`, `height`         | Read-only Cells that track the content size. They update together on native resize events.                       |
+| `orientation`             | Read-only Cell with `portrait` or `landscape`, derived from `width` and `height`. Square windows are `portrait`. |
+| `title`                   | A Cell. Setting it changes the OS window title.                                                                  |
+| `initialPath`             | The route path the window opened on, from the `initialPath` option. It never changes.                            |
+| `open(options)`           | Opens another independent window. Returns a promise of a handle.                                                 |
+| `showMenu(options)`       | Shows an OS-native popup menu and resolves to its selected item ID or `null` on dismissal.                       |
+| `showOpenDialog(options)` | Opens the OS file dialog and resolves to the paths that were picked, or `null` on dismissal.                     |
+| `close()`                 | Requests that this window close.                                                                                 |
+| `host`                    | The native host. It dispatches window lifecycle events.                                                          |
 
 The window is also an event target and emits `focus` and `blur`.
 
@@ -184,6 +185,25 @@ The `position` is in logical pixels relative to the window's content. Menus can 
 On `input` and `textarea`, Retend normally provides the OS editing menu. Registering an `onContextMenu` listener opts into replacing that default: the handler must call `showMenu()` if it wants a menu. Since JavaScript events are delivered asynchronously, `preventDefault()` does not cancel an already-open OS popup.
 
 Native popup menus are supported on macOS and Windows. They do not currently provide custom JSX content or nested submenus. Linux does not support this API yet.
+
+## File Dialog
+
+`showOpenDialog()` opens the operating system's file dialog and resolves to absolute paths:
+
+```tsx
+const window = useWindow();
+const paths = await window.showOpenDialog({ multiple: true });
+if (paths) importFiles(paths);
+```
+
+| Option        | Description                                                                   |
+| ------------- | ----------------------------------------------------------------------------- |
+| `files`       | Whether files can be picked. Defaults to `true`, unless `directories` is set. |
+| `directories` | Whether folders can be picked. Defaults to `false`.                           |
+| `multiple`    | Whether more than one item can be picked. Defaults to `false`.                |
+| `buttonLabel` | Text of the button that confirms the choice.                                  |
+
+A dialog for both files and folders works on macOS only. Windows and Linux pick one or the other.
 
 ## Window Options
 
@@ -303,9 +323,9 @@ window.host.addEventListener('systempreferences', (event) => {
 
 `system` holds static options that apply to every window in the application (as opposed to the reactive preferences above):
 
-| Option                | Description                                                                                                |
-| --------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `transparentTitlebar` | Makes the native titlebar transparent so content can extend behind the window controls. macOS and Windows. |
+| Option                 | Description                                                                                                                              |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `transparentTitlebar`  | Makes the native titlebar transparent so content can extend behind the window controls. macOS and Windows.                               |
 | `trafficLightPosition` | `{ x, y }` placement of macOS close, minimize, and zoom buttons, in logical pixels from the titlebar origin. Ignored on other platforms. |
 
 ## Development Reloads

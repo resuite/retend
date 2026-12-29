@@ -141,6 +141,9 @@ pub struct NativeEventPayload {
     pub value: Option<String>,
     pub property_name: Option<String>,
     pub elapsed_time: f64,
+    pub width: f64,
+    pub height: f64,
+    pub files: Option<Vec<String>>,
 }
 
 fn event_clock() -> &'static Instant {
@@ -160,15 +163,23 @@ impl NativeEventPayload {
 
     fn is_continuous(&self) -> bool {
         // Wheel deltas and phase boundaries must each reach JS; only absolute
-        // mouse positions and scroll offsets can replace earlier payloads.
+        // mouse positions, scroll offsets and sizes can replace earlier payloads.
         self.event_id == NativeEventId::MouseMove as u16
             || self.event_id == NativeEventId::Scroll as u16
+            || self.event_id == NativeEventId::Resize as u16
     }
 
     pub fn scroll(target_id: NodeId, x: f64, y: f64) -> Self {
         let mut payload = Self::new(NativeEventId::Scroll, target_id);
         payload.scroll_x = x;
         payload.scroll_y = y;
+        payload
+    }
+
+    pub fn resize(target_id: NodeId, width: f64, height: f64) -> Self {
+        let mut payload = Self::new(NativeEventId::Resize, target_id);
+        payload.width = width;
+        payload.height = height;
         payload
     }
 

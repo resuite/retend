@@ -1,5 +1,7 @@
 import type {
+  NativeElementResizeEventPayload,
   NativeEventPayload,
+  NativeFileDragEventPayload,
   NativeFocusEventPayload,
   NativeResourceEventPayload,
   NativeKeyboardEventPayload,
@@ -30,7 +32,9 @@ type NativeEventKind =
   | 'scroll'
   | 'wheel'
   | 'transition'
-  | 'resource';
+  | 'resource'
+  | 'resize'
+  | 'files';
 type NativeEventDefinition = readonly [
   type: string,
   kind: NativeEventKind,
@@ -73,6 +77,10 @@ const NATIVE_EVENTS = {
   [NativeEventId.Error]: ['error', 'resource', false, true],
   [NativeEventId.ContextMenu]: ['contextmenu', 'mouse', true, true],
   [NativeEventId.Ended]: ['ended', 'resource', false, true],
+  [NativeEventId.Resize]: ['resize', 'resize', false, false],
+  [NativeEventId.DragEnter]: ['dragenter', 'files', false, false],
+  [NativeEventId.DragLeave]: ['dragleave', 'files', false, false],
+  [NativeEventId.Drop]: ['drop', 'files', false, false],
 } as const satisfies Record<NativeTransportEventId, NativeEventDefinition>;
 
 const EVENT_METADATA = new Map<string, GpuiNativeEventMetadata>(
@@ -156,6 +164,35 @@ export class GpuiResourceEvent extends GpuiEvent {
     payload: NativeResourceEventPayload
   ) {
     super(type, { bubbles: false, cancelable: false }, payload.timeStamp);
+  }
+}
+
+/** Fired when an element is first laid out and whenever its size changes. */
+export class GpuiElementResizeEvent extends GpuiEvent {
+  readonly width: number;
+  readonly height: number;
+
+  constructor(payload: NativeElementResizeEventPayload) {
+    super('resize', { bubbles: false, cancelable: false }, payload.timeStamp);
+    this.width = payload.width;
+    this.height = payload.height;
+  }
+}
+
+/** Files dragged over or dropped on an element from another application. */
+export class GpuiFileDragEvent extends GpuiEvent {
+  /**
+   * Absolute paths of the files and folders. Empty for a `dragleave` caused by
+   * the drag leaving the window or ending.
+   */
+  readonly files: readonly string[];
+
+  constructor(
+    type: 'dragenter' | 'dragleave' | 'drop',
+    payload: NativeFileDragEventPayload
+  ) {
+    super(type, { bubbles: false, cancelable: false }, payload.timeStamp);
+    this.files = payload.files;
   }
 }
 
@@ -303,6 +340,15 @@ export function createNativeEvent(payload: NativeEventPayload): Event {
       return new GpuiResourceEvent(
         type as 'load' | 'error' | 'ended',
         payload as NativeResourceEventPayload
+      );
+    case 'resize':
+      return new GpuiElementResizeEvent(
+        payload as NativeElementResizeEventPayload
+      );
+    case 'files':
+      return new GpuiFileDragEvent(
+        type as 'dragenter' | 'dragleave' | 'drop',
+        payload as NativeFileDragEventPayload
       );
     case 'transition':
       return new GpuiTransitionEvent(

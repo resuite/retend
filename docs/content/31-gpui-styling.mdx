@@ -84,19 +84,21 @@ The whole `style` object can also be a Cell. Each new style value replaces the p
 
 ### Appearance
 
-| Property          | Values |
-| ----------------- | ------ |
-| `backgroundColor` | color  |
-| `backgroundImage` | string |
-| `color`           | color  |
-| `opacity`         | number |
-| `borderWidth`     | number |
-| `borderColor`     | color  |
-| `borderRadius`    | number |
-| `boxShadow`       | string |
-| `outlineWidth`    | number |
-| `outlineColor`    | color  |
-| `outlineOffset`   | number |
+| Property                                                                                           | Values |
+| -------------------------------------------------------------------------------------------------- | ------ |
+| `backgroundColor`                                                                                  | color  |
+| `backgroundImage`                                                                                  | string |
+| `color`                                                                                            | color  |
+| `opacity`                                                                                          | number |
+| `borderWidth`                                                                                      | number |
+| `borderColor`                                                                                      | color  |
+| `borderTopWidth`, `borderRightWidth`, `borderBottomWidth`, `borderLeftWidth`                       | number |
+| `borderRadius`                                                                                     | number |
+| `borderTopLeftRadius`, `borderTopRightRadius`, `borderBottomRightRadius`, `borderBottomLeftRadius` | number |
+| `boxShadow`                                                                                        | string |
+| `outlineWidth`                                                                                     | number |
+| `outlineColor`                                                                                     | color  |
+| `outlineOffset`                                                                                    | number |
 
 `backgroundImage` takes a `linear-gradient()` with the same text as CSS, painted over `backgroundColor`. It accepts two to four colors, positions in `%`, and a direction written as an angle or as `to top`, `to right`, `to bottom`, or `to left`. `'none'` removes it.
 
@@ -125,22 +127,30 @@ Lengths are in `px`, or `0`. Every shadow needs a color, written as a hex string
 
 If the text of `boxShadow` or `backgroundImage` cannot be used, the element gets no shadow or gradient, and a warning in the terminal shows the text.
 
+The properties for one side or corner apply over `borderWidth` and `borderRadius`. Every side of a border has the same color.
+
 An outline is a line around the element that takes no layout space. It is drawn when both `outlineWidth` and `outlineColor` are set. `outlineOffset` adds a gap, or moves the outline inside the element when negative.
 
 ### Text
 
-| Property     | Values                        |
-| ------------ | ----------------------------- |
-| `fontSize`   | number                        |
-| `fontFamily` | string                        |
-| `fontWeight` | a number, `normal`, or `bold` |
-| `textAlign`  | `left`, `center`, `right`     |
-| `lineHeight` | number, in pixels             |
-| `whiteSpace` | `normal`, `nowrap`            |
+| Property             | Values                        |
+| -------------------- | ----------------------------- |
+| `fontSize`           | number                        |
+| `fontFamily`         | string                        |
+| `fontWeight`         | a number, `normal`, or `bold` |
+| `textAlign`          | `left`, `center`, `right`     |
+| `lineHeight`         | number, in pixels             |
+| `whiteSpace`         | `normal`, `nowrap`            |
+| `textOverflow`       | `clip`, `ellipsis`            |
+| `fontVariantNumeric` | `normal`, `tabular-nums`      |
+
+`textOverflow: 'ellipsis'` ends text that does not fit with `…`, and needs `overflow: 'hidden'`, as in CSS.
 
 ### Overflow
 
 `overflow` accepts `visible`, `clip`, `hidden`, `auto`, or `scroll`. Elements with `auto` or `scroll` become native scroll containers. Their `scroll` events are observed, and the offset is read or set through the [element methods](/docs/gpui-elements#refs-and-imperative-methods).
+
+`overflowX` and `overflowY` set one axis, over `overflow`. `scrollbarWidth: 'none'` hides the scrollbars of an element that still scrolls.
 
 ### Transforms
 

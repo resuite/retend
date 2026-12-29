@@ -2,6 +2,8 @@ import type { AsyncDerivedCell, Cell, SourceCell } from 'retend';
 import type { JSX as RetendJSX } from 'retend/jsx-runtime';
 
 import type {
+  GpuiElementResizeEvent,
+  GpuiFileDragEvent,
   GpuiFocusEvent,
   GpuiResourceEvent,
   GpuiInputEvent,
@@ -22,6 +24,7 @@ import type {
   GpuiTextareaElement,
 } from '../gpui-renderer.js';
 import type {
+  GpuiAccessibilityProps,
   GpuiAnchoredCustomProps,
   GpuiAudioCustomProps,
   GpuiButtonCustomProps,
@@ -115,6 +118,10 @@ declare module 'retend/jsx-runtime' {
       onBlur?: ReactiveValue<(event: GpuiFocusEvent) => void>;
       onScroll?: ReactiveValue<(event: GpuiScrollEvent) => void>;
       onWheel?: ReactiveValue<(event: GpuiWheelEvent) => void>;
+      onResize?: ReactiveValue<(event: GpuiElementResizeEvent) => void>;
+      onDragEnter?: ReactiveValue<(event: GpuiFileDragEvent) => void>;
+      onDragLeave?: ReactiveValue<(event: GpuiFileDragEvent) => void>;
+      onDrop?: ReactiveValue<(event: GpuiFileDragEvent) => void>;
       onTransitionRun?: ReactiveValue<(event: GpuiTransitionEvent) => void>;
       onTransitionStart?: ReactiveValue<(event: GpuiTransitionEvent) => void>;
       onTransitionEnd?: ReactiveValue<(event: GpuiTransitionEvent) => void>;
@@ -131,7 +138,11 @@ declare module 'retend/jsx-runtime' {
      * Props shared by all GPUI intrinsic elements.
      */
     interface GpuiElementProps
-      extends IntrinsicAttributes, GpuiNativeEvents, GpuiNativeEventModifiers {
+      extends
+        IntrinsicAttributes,
+        GpuiNativeEvents,
+        GpuiNativeEventModifiers,
+        ReactiveProps<GpuiAccessibilityProps> {
       /**
        * Retend GPUI author style. Individual properties may be `Cell`s for
        * reactive updates before the resolved snapshot crosses the native bridge.
@@ -139,6 +150,11 @@ declare module 'retend/jsx-runtime' {
       style?: ValueOrCell<ReactiveStyle>;
       /** Native tab order. Negative values remain programmatically focusable. */
       tabIndex?: ReactiveValue<number | null>;
+      /**
+       * After a press on this element, keeps sending it `mousemove` and
+       * `mouseup` until the release, wherever the pointer goes.
+       */
+      capturePointer?: ReactiveValue<boolean>;
     }
 
     interface GpuiLeafProps<Element>

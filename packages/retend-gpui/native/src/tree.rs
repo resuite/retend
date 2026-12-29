@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -7,10 +8,11 @@ use std::{
 
 use serde::Serialize;
 
+use crate::accessibility::Accessibility;
 use crate::motion::MotionBridgeState;
 use crate::protocol::{Command, PropertyValue};
 use crate::protocol_generated::{ElementKind, NativeEventId, PropertyId, StyleState};
-use crate::style::{NativeStyle, OverflowValue};
+use crate::style::{DisplayValue, NativeStyle, OverflowValue};
 use crate::BridgeFailure;
 
 pub type NodeId = u32;
@@ -22,15 +24,41 @@ pub enum TextControlKind {
     Textarea,
 }
 
+/// How the user may edit a text control.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextControlOptions {
+    pub disabled: bool,
+    pub read_only: bool,
+    pub masked: bool,
+    /// Longest text the user can type or paste, in UTF-16 units.
+    pub max_length: Option<usize>,
+}
+
 #[derive(Clone, Debug)]
-pub struct TextControlSnapshot {
+pub struct TextControlConfig<'a> {
     pub kind: TextControlKind,
-    pub value: String,
+    pub value: Cow<'a, str>,
     pub value_revision: u64,
-    pub placeholder: String,
+    pub placeholder: Cow<'a, str>,
     pub placeholder_color: Option<u32>,
     pub min_rows: Option<u32>,
     pub max_rows: Option<u32>,
+    pub options: TextControlOptions,
+}
+
+impl TextControlConfig<'_> {
+    pub fn into_owned(self) -> TextControlConfig<'static> {
+        TextControlConfig {
+            kind: self.kind,
+            value: self.value.into_owned().into(),
+            value_revision: self.value_revision,
+            placeholder: self.placeholder.into_owned().into(),
+            placeholder_color: self.placeholder_color,
+            min_rows: self.min_rows,
+            max_rows: self.max_rows,
+            options: self.options,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,15 +84,15 @@ impl AudioConfig {
     }
 }
 
-pub type FocusTarget = (isize, Option<TextControlSnapshot>);
+pub type FocusTarget = (isize, Option<TextControlConfig<'static>>);
 
 pub(crate) const fn event_bit(event: NativeEventId) -> u32 {
     1 << (event as u32 - 1)
 }
 
-/// Events a disabled `<button>` swallows for itself and everything inside it,
+/// Events a disabled control swallows for itself and everything inside it,
 /// as browsers do: a press there fires no mouse down, mouse up or click on
-/// the button, its children or its ancestors.
+/// the control, its children or its ancestors.
 pub(crate) const DISABLED_PRESS_EVENTS: u32 = event_bit(NativeEventId::MouseDown)
     | event_bit(NativeEventId::MouseUp)
     | event_bit(NativeEventId::Click)
@@ -78,14 +106,14 @@ fn invalid<T>(
     Err(BridgeFailure::command(index, code, message))
 }
 
-fn audio_boolean(index: usize, value: PropertyValue, name: &str) -> Result<bool, BridgeFailure> {
+fn boolean(index: usize, value: PropertyValue, name: &str) -> Result<bool, BridgeFailure> {
     match value {
         PropertyValue::Null => Ok(false),
         PropertyValue::Boolean(value) => Ok(value),
         _ => invalid(
             index,
             "INVALID_PROPERTY_VALUE",
-            format!("Audio {name} must be a boolean or null."),
+            format!("{name} must be a boolean or null."),
         ),
     }
 }
@@ -198,6 +226,10 @@ pub struct AnchoredConfig {
     pub deferred: bool,
     pub priority: usize,
     pub occlude: bool,
+    /// Element this layer is placed next to, instead of its own slot.
+    pub anchor: Option<NodeId>,
+    /// Keeps keyboard focus inside while this layer is on screen.
+    pub modal: bool,
 }
 
 impl Default for AnchoredConfig {
@@ -213,6 +245,8 @@ impl Default for AnchoredConfig {
             deferred: true,
             priority: 1,
             occlude: true,
+            anchor: None,
+            modal: false,
         }
     }
 }
@@ -368,6 +402,22 @@ impl AnchoredConfig {
                 };
                 value
             }),
+            PropertyId::AnchoredModal => {
+                self.modal = boolean(index, value, "anchored modal")?;
+            }
+            PropertyId::AnchoredAnchor => assign!(
+                anchor,
+                match value.as_u32() {
+                    Some(id) => Some(id),
+                    None => {
+                        return invalid(
+                            index,
+                            "INVALID_PROPERTY_VALUE",
+                            "anchored anchor must be an element or null.",
+                        );
+                    }
+                }
+            ),
             PropertyId::AnchoredPriority => assign!(
                 priority,
                 match value {
@@ -427,6 +477,7 @@ pub enum NodeData {
         placeholder: String,
         min_rows: Option<u32>,
         max_rows: Option<u32>,
+        options: TextControlOptions,
     },
     Button,
     Audio(AudioConfig),
@@ -474,6 +525,9 @@ pub struct NativeNode {
     pub subscriptions: u32,
     pub tab_index: Option<isize>,
     pub disabled: bool,
+    /// Keeps receiving mouse moves and the release after a press on it.
+    pub capture_pointer: bool,
+    pub(crate) accessibility: Accessibility,
 }
 
 impl NativeNode {
@@ -497,22 +551,35 @@ impl NativeNode {
             subscriptions: 0,
             tab_index: None,
             disabled: false,
+            capture_pointer: false,
+            accessibility: Accessibility::default(),
         }
     }
 
-    pub(crate) fn is_disabled_button(&self) -> bool {
-        self.disabled && matches!(self.data, NodeData::Button)
+    pub(crate) fn is_disabled_control(&self) -> bool {
+        self.disabled && matches!(self.data, NodeData::Button | NodeData::TextControl { .. })
+    }
+
+    /// Whether the node itself takes part in layout. Its parents may not.
+    pub(crate) fn is_displayed(&self) -> bool {
+        self.style
+            .as_deref()
+            .is_none_or(|style| style.display != Some(DisplayValue::None))
     }
 
     pub(crate) fn effective_tab_index(&self) -> Option<isize> {
         if self.disabled {
             return None;
         }
-        self.tab_index
-            .or_else(|| self.default_tab_index().then_some(0))
+        self.tab_index.or(match &self.data {
+            NodeData::TextControl { .. } | NodeData::Button => Some(0),
+            // A dialog takes the focus itself when nothing in it can.
+            NodeData::Anchored(config) if config.modal => Some(-1),
+            _ => None,
+        })
     }
 
-    fn text_control_snapshot(&self) -> Option<TextControlSnapshot> {
+    pub(crate) fn text_control_config(&self) -> Option<TextControlConfig<'_>> {
         match &self.data {
             NodeData::TextControl {
                 kind,
@@ -521,21 +588,22 @@ impl NativeNode {
                 placeholder,
                 min_rows,
                 max_rows,
-            } => Some(TextControlSnapshot {
+                options,
+            } => Some(TextControlConfig {
                 kind: *kind,
-                value: value.clone(),
+                value: value.into(),
                 value_revision: *value_revision,
-                placeholder: placeholder.clone(),
+                placeholder: placeholder.into(),
                 placeholder_color: self.placeholder_color,
                 min_rows: *min_rows,
                 max_rows: *max_rows,
+                options: TextControlOptions {
+                    disabled: self.disabled,
+                    ..*options
+                },
             }),
             _ => None,
         }
-    }
-
-    fn default_tab_index(&self) -> bool {
-        matches!(self.data, NodeData::TextControl { .. } | NodeData::Button)
     }
 
     pub(crate) fn tracks_hover(&self) -> bool {
@@ -855,7 +923,7 @@ impl NativeTree {
             .nodes
             .get(&id)
             .is_none_or(|node| node.window_id != window_id)
-            || self.is_inside_disabled_button(window_id, id)
+            || self.is_inside_disabled_control(window_id, id)
         {
             return false;
         }
@@ -1006,14 +1074,32 @@ impl NativeTree {
         self.presented_subscription_mask(window_id, id).is_some()
     }
 
-    /// Whether a node is a disabled `<button>` or inside one.
-    pub fn is_inside_disabled_button(&self, window_id: WindowId, id: NodeId) -> bool {
-        std::iter::successors(Some(id), |id| {
-            self.nodes.get(id).and_then(|node| node.parent)
+    /// Whether a node is in the window and no `display: none` hides it.
+    pub fn is_displayed(&self, window_id: WindowId, id: NodeId) -> bool {
+        let mut displayed = true;
+        self.walk_presented_path(window_id, id, |node| displayed &= node.is_displayed())
+            && displayed
+    }
+
+    /// A node, its parent, and so on up to the root.
+    fn path(&self, id: NodeId) -> impl Iterator<Item = &NativeNode> {
+        std::iter::successors(self.nodes.get(&id), |node| self.nodes.get(&node.parent?))
+    }
+
+    /// Whether a node is a disabled control or inside one.
+    pub fn is_inside_disabled_control(&self, window_id: WindowId, id: NodeId) -> bool {
+        self.path(id)
+            .take_while(|node| node.window_id == window_id)
+            .any(NativeNode::is_disabled_control)
+    }
+
+    /// Whether `pointer-events: none` applies to a node, from itself or an ancestor.
+    pub fn ignores_pointer(&self, id: NodeId) -> bool {
+        self.path(id).any(|node| {
+            node.style
+                .as_deref()
+                .is_some_and(|style| style.pointer_events == Some(false))
         })
-        .filter_map(|id| self.nodes.get(&id))
-        .take_while(|node| node.window_id == window_id)
-        .any(NativeNode::is_disabled_button)
     }
 
     pub fn subscription_mask_in_path(&self, window_id: WindowId, target_id: NodeId) -> u32 {
@@ -1034,7 +1120,7 @@ impl NativeTree {
         let mut disabled = false;
         let presented = self.walk_presented_path(window_id, id, |node| {
             subscriptions |= node.subscriptions;
-            disabled |= node.is_disabled_button();
+            disabled |= node.is_disabled_control();
         });
         if disabled {
             subscriptions &= !DISABLED_PRESS_EVENTS;
@@ -1154,16 +1240,20 @@ impl NativeTree {
         let Some(tab_index) = node.effective_tab_index() else {
             return Ok(None);
         };
-        Ok(Some((tab_index, node.text_control_snapshot())))
+        let text_control = node
+            .text_control_config()
+            .map(TextControlConfig::into_owned);
+        Ok(Some((tab_index, text_control)))
     }
 
-    pub fn text_control_snapshot(
+    pub fn text_control_config(
         &self,
         window_id: WindowId,
         id: NodeId,
-    ) -> Result<TextControlSnapshot, BridgeFailure> {
+    ) -> Result<TextControlConfig<'static>, BridgeFailure> {
         self.validated_node(window_id, id)?
-            .text_control_snapshot()
+            .text_control_config()
+            .map(TextControlConfig::into_owned)
             .ok_or_else(|| {
                 BridgeFailure::new(
                     "INVALID_NODE_KIND",
@@ -1181,7 +1271,7 @@ impl NativeTree {
             .validated_node(window_id, id)?
             .style
             .as_deref()
-            .map(|style| style.overflow)
+            .map(|style| style.scroll_overflow())
             .unwrap_or_default())
     }
 
@@ -1192,10 +1282,10 @@ impl NativeTree {
     }
 
     pub fn outside_subscribers(&self, window_id: WindowId, target_id: NodeId) -> Vec<NodeId> {
-        // A press on a disabled button is swallowed, so it is not a press
+        // A press on a disabled control is swallowed, so it is not a press
         // outside anything either.
         if !self.is_presented(window_id, target_id)
-            || self.is_inside_disabled_button(window_id, target_id)
+            || self.is_inside_disabled_control(window_id, target_id)
         {
             return Vec::new();
         }
@@ -1357,6 +1447,7 @@ impl NativeTree {
                         placeholder: String::new(),
                         min_rows: None,
                         max_rows: None,
+                        options: TextControlOptions::default(),
                     },
                     ElementKind::Root => {
                         return invalid(
@@ -1401,9 +1492,56 @@ impl NativeTree {
                     data,
                     tab_index,
                     disabled,
+                    capture_pointer,
+                    accessibility,
                     ..
                 } = self.node_mut(window_id, index, id)?;
                 match (property, data) {
+                    (property, _) if Accessibility::handles(property) => {
+                        accessibility.set(index, property, value)
+                    }
+                    (PropertyId::CapturePointer, _) => {
+                        *capture_pointer = boolean(index, value, "capturePointer")?;
+                        Ok(())
+                    }
+                    (PropertyId::ReadOnly, NodeData::TextControl { options, .. }) => {
+                        options.read_only = boolean(index, value, "readOnly")?;
+                        Ok(())
+                    }
+                    (
+                        PropertyId::Type,
+                        NodeData::TextControl {
+                            kind: TextControlKind::Input,
+                            options,
+                            ..
+                        },
+                    ) => {
+                        let value =
+                            nullable_string(index, value, "Input type must be a string or null.")?;
+                        options.masked = value.as_deref() == Some("password");
+                        Ok(())
+                    }
+                    (
+                        PropertyId::MaxLength,
+                        NodeData::TextControl {
+                            kind: TextControlKind::Input,
+                            options,
+                            ..
+                        },
+                    ) => {
+                        options.max_length = match (value.as_u32(), value) {
+                            (Some(length), _) => Some(length as usize),
+                            (None, PropertyValue::Null) => None,
+                            _ => {
+                                return invalid(
+                                    index,
+                                    "INVALID_PROPERTY_VALUE",
+                                    "maxLength must be a non-negative integer or null.",
+                                )
+                            }
+                        };
+                        Ok(())
+                    }
                     (PropertyId::TabIndex, _) => {
                         *tab_index = match value {
                             PropertyValue::Null => None,
@@ -1426,17 +1564,7 @@ impl NativeTree {
                         Ok(())
                     }
                     (PropertyId::Disabled, _) => {
-                        *disabled = match value {
-                            PropertyValue::Null => false,
-                            PropertyValue::Boolean(value) => value,
-                            _ => {
-                                return invalid(
-                                    index,
-                                    "INVALID_PROPERTY_VALUE",
-                                    "Disabled must be a boolean or null.",
-                                )
-                            }
-                        };
+                        *disabled = boolean(index, value, "disabled")?;
                         Ok(())
                     }
                     (
@@ -1501,15 +1629,15 @@ impl NativeTree {
                         Ok(())
                     }
                     (PropertyId::Autoplay, NodeData::Audio(config)) => {
-                        config.autoplay = audio_boolean(index, value, "autoPlay")?;
+                        config.autoplay = boolean(index, value, "autoPlay")?;
                         Ok(())
                     }
                     (PropertyId::Loop, NodeData::Audio(config)) => {
-                        config.looping = audio_boolean(index, value, "loop")?;
+                        config.looping = boolean(index, value, "loop")?;
                         Ok(())
                     }
                     (PropertyId::Muted, NodeData::Audio(config)) => {
-                        config.muted = audio_boolean(index, value, "muted")?;
+                        config.muted = boolean(index, value, "muted")?;
                         Ok(())
                     }
                     (PropertyId::Volume, NodeData::Audio(config)) => {
@@ -2025,7 +2153,7 @@ mod tests {
                 ],
             )
             .unwrap();
-            let snapshot = tree.text_control_snapshot(window, 2).unwrap();
+            let snapshot = tree.text_control_config(window, 2).unwrap();
             assert_eq!(snapshot.placeholder_color, Some(0x123456ff));
             assert!(tree.nodes[&2]
                 .style
@@ -2038,7 +2166,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(
-                tree.text_control_snapshot(window, 2)
+                tree.text_control_config(window, 2)
                     .unwrap()
                     .placeholder_color,
                 None
@@ -3612,7 +3740,7 @@ mod tests {
         assert!(tree.sync_focus(peer, Some(2), true, false));
         assert!(tree.is_presented(peer, 2));
         let peer_revision = tree.windows[&peer].revision;
-        let peer_snapshot = tree.text_control_snapshot(peer, 2).unwrap();
+        let peer_snapshot = tree.text_control_config(peer, 2).unwrap();
         let peer_paths = tree.windows[&peer].presented_paths.borrow().clone();
 
         for _ in 0..32 {
@@ -3751,7 +3879,7 @@ mod tests {
                 }
                 assert_eq!(tree.windows[&peer].revision, peer_revision);
                 assert_eq!(*tree.windows[&peer].presented_paths.borrow(), peer_paths);
-                let snapshot = tree.text_control_snapshot(peer, 2).unwrap();
+                let snapshot = tree.text_control_config(peer, 2).unwrap();
                 assert_eq!(snapshot.value, peer_snapshot.value);
                 assert_eq!(snapshot.value_revision, peer_snapshot.value_revision);
                 assert!(matches!(snapshot.kind, TextControlKind::Textarea));

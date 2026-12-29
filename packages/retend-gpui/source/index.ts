@@ -1,6 +1,8 @@
 export {
   GpuiApplicationErrorEvent,
+  GpuiElementResizeEvent,
   GpuiEvent,
+  GpuiFileDragEvent,
   GpuiFocusEvent,
   GpuiResourceEvent,
   GpuiInputEvent,
@@ -36,5 +38,6 @@ export type {
   GpuiMenuItem,
   GpuiMenuOptions,
   GpuiMenuActionId,
+  GpuiOpenDialogOptions,
   GpuiWindowOrientation,
 } from './window.js';

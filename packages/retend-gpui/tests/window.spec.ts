@@ -53,6 +53,20 @@ describe('GPUI runtime window', () => {
     expect(showMenu).toHaveBeenCalledTimes(1);
   });
 
+  it('forwards the file dialog and refuses it after disposal', async () => {
+    const window = createWindow();
+    const showOpenDialog = vi.fn().mockResolvedValue(['/tmp/a.txt']);
+    Object.assign(window.host, { showOpenDialog });
+
+    const options = { multiple: true };
+    await expect(window.showOpenDialog(options)).resolves.toEqual([
+      '/tmp/a.txt',
+    ]);
+    expect(showOpenDialog).toHaveBeenCalledExactlyOnceWith(options);
+    window.dispose();
+    await expect(window.showOpenDialog()).rejects.toThrow('closed GPUI window');
+  });
+
   it('tracks native size and focus while keeping title writable', () => {
     const setTitle = vi.fn();
     const runtimeWindow = createWindow(undefined, setTitle, 'Initial');

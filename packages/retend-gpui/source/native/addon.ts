@@ -108,6 +108,15 @@ export type NativeTransitionEventPayload = NativePayloadById<
 export type NativeResourceEventPayload =
   NativePayloadById<NativeResourceEventId>;
 
+export type NativeElementResizeEventPayload = NativePayloadById<
+  NativeEventIds<'Resize'>,
+  { width: number; height: number }
+>;
+export type NativeFileDragEventPayload = NativePayloadById<
+  NativeEventIds<'DragEnter' | 'DragLeave' | 'Drop'>,
+  { files: string[] }
+>;
+
 export type NativeEventPayload =
   | NativeMouseEventPayload
   | NativeKeyboardEventPayload
@@ -116,7 +125,9 @@ export type NativeEventPayload =
   | NativeScrollEventPayload
   | NativeWheelEventPayload
   | NativeTransitionEventPayload
-  | NativeResourceEventPayload;
+  | NativeResourceEventPayload
+  | NativeElementResizeEventPayload
+  | NativeFileDragEventPayload;
 
 export type NativeWindowEventPayload =
   | { kind: 'resize'; width: number; height: number }
@@ -176,6 +187,12 @@ export interface NativeRendererBinding {
     y: number,
     items: readonly (NativeMenuActionItem | NativeMenuSeparatorItem)[]
   ): Promise<string | null>;
+  showOpenDialog(
+    files: boolean,
+    directories: boolean,
+    multiple: boolean,
+    buttonLabel?: string
+  ): Promise<string[] | null>;
   close(): void;
   isNodePresented(id: number): boolean;
   debugTreeJson(): string;

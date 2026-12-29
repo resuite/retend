@@ -17,14 +17,12 @@ use crate::runtime_state::MeasureResponder;
 
 use crate::{
     protocol_generated::NativeEventId,
-    runtime_state::{
-        LayoutOperation, QueryResponder, RuntimeStateRegistry, TextControlConfig, TextControlEditor,
-    },
-    tree::{NativeTree, NodeData, NodeId, TextControlSnapshot, WindowId},
+    runtime_state::{LayoutOperation, QueryResponder, RuntimeStateRegistry},
+    tree::{NativeTree, NodeId, TextControlConfig, WindowId},
     NativeSelection, NativeWindowOptions,
 };
 
-struct RetendRootView {
+pub(crate) struct RetendRootView {
     window_id: WindowId,
     runtime_state: RuntimeStateRegistry,
     last_window_size: Option<(f32, f32)>,
@@ -74,46 +72,33 @@ fn ensure_focus_state<T: 'static>(
     handle
 }
 
-fn ensure_text_control_entity<T: 'static>(
-    runtime_state: &RuntimeStateRegistry,
-    window_id: WindowId,
-    id: NodeId,
-    snapshot: &TextControlSnapshot,
-    window: &mut Window,
-    cx: &mut Context<T>,
-) -> TextControlEditor {
-    runtime_state.ensure_text_control(
-        window_id,
-        id,
-        TextControlConfig {
-            kind: snapshot.kind,
-            value: &snapshot.value,
-            value_revision: snapshot.value_revision,
-            placeholder: &snapshot.placeholder,
-            placeholder_color: snapshot.placeholder_color,
-            min_rows: snapshot.min_rows,
-            max_rows: snapshot.max_rows,
-        },
-        window,
-        cx,
-    )
-}
-
 fn focus_runtime_node<T: 'static>(
     runtime_state: &RuntimeStateRegistry,
     window_id: WindowId,
     id: NodeId,
     tab_index: isize,
-    text_control: Option<&TextControlSnapshot>,
+    text_control: Option<&TextControlConfig<'_>>,
     window: &mut Window,
     cx: &mut Context<T>,
 ) {
-    let handle = text_control.map(|snapshot| {
-        ensure_text_control_entity(runtime_state, window_id, id, snapshot, window, cx)
+    let handle = text_control.map(|config| {
+        runtime_state
+            .ensure_text_control(window_id, id, config, window, cx)
             .focus_handle(cx)
     });
     ensure_focus_state(runtime_state, window_id, window, cx, id, tab_index, handle)
         .focus(window, cx);
+}
+
+/// The runtime state of a window, for handlers that are not attached to an
+/// element.
+pub(crate) fn window_runtime(
+    window: &Window,
+    cx: &App,
+) -> Option<(WindowId, RuntimeStateRegistry)> {
+    let view = window.root::<RetendRootView>()??;
+    let view = view.read(cx);
+    Some((view.window_id, view.runtime_state.clone()))
 }
 
 pub(crate) fn prepare_frame<T: 'static>(
@@ -141,50 +126,35 @@ pub(crate) fn prepare_frame<T: 'static>(
         .iter()
         .filter(|(_, node)| node.window_id == window_id)
     {
-        let text_control = if let NodeData::TextControl {
-            kind,
-            value,
-            value_revision,
-            placeholder,
-            min_rows,
-            max_rows,
-        } = &node.data
-        {
-            Some(runtime_state.ensure_text_control(
-                window_id,
-                id,
-                TextControlConfig {
-                    kind: *kind,
-                    value,
-                    value_revision: *value_revision,
-                    placeholder,
-                    placeholder_color: node.placeholder_color,
-                    min_rows: *min_rows,
-                    max_rows: *max_rows,
-                },
-                window,
-                cx,
-            ))
-        } else {
-            None
-        };
-        match node.effective_tab_index() {
-            Some(tab_index) => {
-                let handle = text_control
-                    .as_ref()
-                    .map(|control| control.focus_handle(cx));
+        let text_control = node.text_control_config().map(|config| {
+            runtime_state
+                .ensure_text_control(window_id, id, &config, window, cx)
+                .focus_handle(cx)
+        });
+        match (node.effective_tab_index(), text_control) {
+            (Some(tab_index), handle) => {
                 ensure_focus_state(runtime_state, window_id, window, cx, id, tab_index, handle);
             }
-            None => runtime_state.disable_focus(id),
+            (None, handle) => {
+                runtime_state.disable_focus(id);
+                // The editor of a disabled text control has a focus handle of
+                // its own, which Tab would otherwise reach.
+                if let Some(handle) = handle.map(|handle| handle.tab_stop(false)) {
+                    if handle.is_focused(window) {
+                        window.defer(cx, |window, cx| window.blur(cx));
+                    }
+                }
+            }
         }
         runtime_state.sync_scroll(
             id,
             node.style
                 .as_deref()
-                .map(|style| style.overflow)
+                .map(|style| style.scroll_overflow())
                 .unwrap_or_default(),
         );
     }
+    crate::focus_scope::sync_modals(tree, runtime_state, window_id, window, cx);
     generation
 }
 
@@ -196,9 +166,9 @@ pub(crate) enum TextControlOperation {
 
 pub(crate) enum WindowOperation {
     Invalidate,
-    Focus(NodeId, isize, Option<TextControlSnapshot>),
+    Focus(NodeId, isize, Option<TextControlConfig<'static>>),
     Blur(NodeId),
-    TextControl(NodeId, TextControlSnapshot, TextControlOperation),
+    TextControl(NodeId, TextControlConfig<'static>, TextControlOperation),
     Layout(LayoutOperation),
     DestroyRuntimeNodes(Vec<NodeId>),
     SetTitle(String),
@@ -208,6 +178,7 @@ pub(crate) enum WindowOperation {
         f32,
         QueryResponder<Option<String>>,
     ),
+    ShowOpenDialog(gpui::PathPromptOptions, QueryResponder<Option<Vec<String>>>),
     Close,
 }
 
@@ -219,6 +190,9 @@ impl WindowOperation {
                 responder.respond(Err(crate::BridgeFailure::closed_window()))
             }
             Self::ShowMenu(_, _, _, responder) => {
+                responder.respond(Err(crate::BridgeFailure::closed_window()))
+            }
+            Self::ShowOpenDialog(_, responder) => {
                 responder.respond(Err(crate::BridgeFailure::closed_window()))
             }
             _ => {}
@@ -260,9 +234,8 @@ fn execute_window_operation(
                 }
                 window.blur(cx);
             }
-            WindowOperation::TextControl(id, snapshot, operation) => {
-                let control =
-                    ensure_text_control_entity(runtime, window_id, *id, snapshot, window, cx);
+            WindowOperation::TextControl(id, config, operation) => {
+                let control = runtime.ensure_text_control(window_id, *id, config, window, cx);
                 match operation {
                     TextControlOperation::SetSelection(start, end) => {
                         control.set_selection(*start, *end, cx);
@@ -284,6 +257,27 @@ fn execute_window_operation(
             WindowOperation::SetTitle(title) => window.set_window_title(title),
             WindowOperation::ShowMenu(items, x, y, responder) => {
                 crate::native_menu::show(items.clone(), *x, *y, window, cx, responder.clone());
+            }
+            WindowOperation::ShowOpenDialog(options, responder) => {
+                let picked = cx.prompt_for_paths(options.clone());
+                let responder = responder.clone();
+                cx.spawn(async move |_, _| {
+                    responder.respond(match picked.await {
+                        Ok(Ok(paths)) => Ok(paths.map(|paths| {
+                            paths
+                                .iter()
+                                .map(|path| path.to_string_lossy().into_owned())
+                                .collect()
+                        })),
+                        // The window or application closed under the dialog.
+                        Err(_) => Ok(None),
+                        Ok(Err(error)) => Err(crate::BridgeFailure::new(
+                            "OPEN_DIALOG_FAILED",
+                            error.to_string(),
+                        )),
+                    });
+                })
+                .detach();
             }
             WindowOperation::Close => window.remove_window(),
         }
@@ -399,6 +393,16 @@ impl WindowSizeConstraints {
 }
 
 impl RetendRootView {
+    #[cfg(test)]
+    pub(crate) fn for_test(window_id: WindowId, runtime_state: RuntimeStateRegistry) -> Self {
+        Self {
+            window_id,
+            runtime_state,
+            last_window_size: None,
+            _window_observers: None,
+        }
+    }
+
     fn window_size_event(
         &mut self,
         constraints: WindowSizeConstraints,
@@ -1593,19 +1597,13 @@ mod tests {
                     }],
                 )
                 .unwrap();
-            let snapshot = tree.borrow().text_control_snapshot(window_id, 2).unwrap();
+            let config = tree.borrow().text_control_config(window_id, 2).unwrap();
 
             cx.update(|cx| {
                 window
                     .update(cx, |_, window, cx| {
-                        let control = ensure_text_control_entity(
-                            &runtime_state,
-                            window_id,
-                            2,
-                            &snapshot,
-                            window,
-                            cx,
-                        );
+                        let control =
+                            runtime_state.ensure_text_control(window_id, 2, &config, window, cx);
                         control.set_selection(3, 3, cx);
                         assert_eq!(
                             control.selection(window, cx).unwrap(),
@@ -1791,12 +1789,7 @@ mod tests {
         let runtime_state = RuntimeStateRegistry::default();
         let window = cx.add_window({
             let runtime_state = runtime_state.clone();
-            move |_, _| RetendRootView {
-                window_id,
-                runtime_state,
-                last_window_size: None,
-                _window_observers: None,
-            }
+            move |_, _| RetendRootView::for_test(window_id, runtime_state)
         });
         let (sender, receiver) = mpsc::channel();
         runtime_state.enqueue_layout(LayoutOperation::Measure(

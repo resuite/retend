@@ -36,7 +36,9 @@ pub enum UserSelectValue {
     None,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// From the least to the most scrolling, so that `max` finds what an element
+/// with two different axes needs.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub enum OverflowValue {
     #[default]
     Visible,
@@ -166,7 +168,15 @@ native_style! {
         opacity: f32 => Opacity(parse_opacity), opacity(std::convert::identity);
         border_width: f32 => BorderWidth(parse_nonnegative_number), border(gpui::px);
         border_color: u32 => BorderColor(parse_color), border_color(gpui::rgba);
+        border_top_width: f32 => BorderTopWidth(parse_nonnegative_number), border_t(gpui::px);
+        border_right_width: f32 => BorderRightWidth(parse_nonnegative_number), border_r(gpui::px);
+        border_bottom_width: f32 => BorderBottomWidth(parse_nonnegative_number), border_b(gpui::px);
+        border_left_width: f32 => BorderLeftWidth(parse_nonnegative_number), border_l(gpui::px);
         border_radius: f32 => BorderRadius(parse_nonnegative_number), rounded(gpui::px);
+        border_top_left_radius: f32 => BorderTopLeftRadius(parse_nonnegative_number), rounded_tl(gpui::px);
+        border_top_right_radius: f32 => BorderTopRightRadius(parse_nonnegative_number), rounded_tr(gpui::px);
+        border_bottom_right_radius: f32 => BorderBottomRightRadius(parse_nonnegative_number), rounded_br(gpui::px);
+        border_bottom_left_radius: f32 => BorderBottomLeftRadius(parse_nonnegative_number), rounded_bl(gpui::px);
         box_shadow: Vec<gpui::BoxShadow> => BoxShadow(parse_box_shadow), shadow(std::convert::identity);
         outline_width: f32 => OutlineWidth(parse_nonnegative_number), outline_width(gpui::px);
         outline_color: u32 => OutlineColor(parse_color), outline_color(gpui::rgba);
@@ -176,6 +186,8 @@ native_style! {
         font_weight: f32 => FontWeight(parse_font_weight), font_weight(gpui::FontWeight);
         text_align: TextAlignValue => TextAlign(parse_text_align), text_align(std::convert::identity);
         line_height: f32 => LineHeight(parse_nonnegative_number), line_height(gpui::px);
+        text_overflow: gpui::TextOverflow => TextOverflow(parse_text_overflow), text_overflow(std::convert::identity);
+        font_variant_numeric: gpui::FontFeatures => FontVariantNumeric(parse_font_variant_numeric), font_features(std::convert::identity);
     }
     custom {
         background_image: crate::gradient::LinearGradient => BackgroundImage(parse_background_image);
@@ -188,6 +200,9 @@ native_style! {
         row_gap: f32 => RowGap(parse_nonnegative_number);
         column_gap: f32 => ColumnGap(parse_nonnegative_number);
         white_space: WhiteSpaceValue => WhiteSpace(parse_white_space);
+        overflow_x: OverflowValue => OverflowX(parse_overflow);
+        overflow_y: OverflowValue => OverflowY(parse_overflow);
+        scrollbar_hidden: bool => ScrollbarWidth(parse_scrollbar_width);
         pointer_events: bool => PointerEvents(parse_pointer_events);
         user_select: UserSelectValue => UserSelect(parse_user_select);
     }
@@ -225,14 +240,85 @@ impl NativeStyle {
                 WhiteSpaceValue::NoWrap => element.whitespace_nowrap(),
             };
         }
-        let overflow = match self.overflow {
-            OverflowValue::Visible => None,
-            OverflowValue::Clip | OverflowValue::Hidden => Some(gpui::Overflow::Hidden),
-            OverflowValue::Auto | OverflowValue::Scroll => Some(gpui::Overflow::Scroll),
-        };
-        element.style().overflow.x = overflow;
-        element.style().overflow.y = overflow;
+        let style = element.style();
+        let (x, y) = self.overflow_axes();
+        style.overflow.x = to_gpui_overflow(x);
+        style.overflow.y = to_gpui_overflow(y);
+        if self.overflow_x.is_some() || self.overflow_y.is_some() {
+            // GPUI otherwise turns vertical wheel movement into horizontal
+            // scrolling when only one axis scrolls.
+            style.restrict_scroll_to_axis = Some(true);
+        }
         element
+    }
+
+    /// The overflow that decides whether this element scrolls and shows
+    /// scrollbars: whichever axis scrolls, or `overflow` itself.
+    pub fn scroll_overflow(&self) -> OverflowValue {
+        let (x, y) = self.overflow_axes();
+        x.max(y)
+    }
+
+    /// Horizontal, then vertical.
+    fn overflow_axes(&self) -> (OverflowValue, OverflowValue) {
+        (
+            self.overflow_x.unwrap_or(self.overflow),
+            self.overflow_y.unwrap_or(self.overflow),
+        )
+    }
+
+    /// The scrollbars to show, if any, and when.
+    pub fn scrollbars(&self) -> Option<(gpui_base::ScrollbarAxis, gpui_base::ScrollbarMode)> {
+        use gpui_base::{ScrollbarAxis, ScrollbarMode};
+        if self.scrollbar_hidden == Some(true) {
+            return None;
+        }
+        let (x, y) = self.overflow_axes();
+        let axis = match (x >= OverflowValue::Auto, y >= OverflowValue::Auto) {
+            (true, true) => ScrollbarAxis::Both,
+            (true, false) => ScrollbarAxis::Horizontal,
+            (false, true) => ScrollbarAxis::Vertical,
+            (false, false) => return None,
+        };
+        let mode = match x.max(y) {
+            OverflowValue::Scroll => ScrollbarMode::Always,
+            _ => ScrollbarMode::Scrolling,
+        };
+        Some((axis, mode))
+    }
+}
+
+fn to_gpui_overflow(value: OverflowValue) -> Option<gpui::Overflow> {
+    match value {
+        OverflowValue::Visible => None,
+        OverflowValue::Clip | OverflowValue::Hidden => Some(gpui::Overflow::Hidden),
+        OverflowValue::Auto | OverflowValue::Scroll => Some(gpui::Overflow::Scroll),
+    }
+}
+
+fn parse_text_overflow(value: &PropertyValue) -> Option<gpui::TextOverflow> {
+    match value {
+        PropertyValue::String(value) if value == "ellipsis" => {
+            Some(gpui::TextOverflow::Truncate("\u{2026}".into()))
+        }
+        _ => None,
+    }
+}
+
+fn parse_font_variant_numeric(value: &PropertyValue) -> Option<gpui::FontFeatures> {
+    let features = match value {
+        PropertyValue::String(value) if value == "tabular-nums" => vec![("tnum".into(), 1)],
+        PropertyValue::String(value) if value == "normal" => Vec::new(),
+        _ => return None,
+    };
+    Some(gpui::FontFeatures(features.into()))
+}
+
+fn parse_scrollbar_width(value: &PropertyValue) -> Option<bool> {
+    match value {
+        PropertyValue::String(value) if value == "none" => Some(true),
+        PropertyValue::String(value) if value == "auto" => Some(false),
+        _ => None,
     }
 }
 
@@ -1038,6 +1124,41 @@ mod tests {
             .my(gpui::px(6.0))
             .mt(gpui::px(14.0));
         assert_eq!(element.style(), expected.style());
+    }
+
+    #[test]
+    fn single_sides_corners_and_axes_apply_over_their_shorthands() {
+        let string = |value: &str| PropertyValue::String(value.into());
+        let mut style = NativeStyle::default();
+        for (property, value) in [
+            (PropertyId::BorderBottomWidth, PropertyValue::Number(2.0)),
+            (PropertyId::BorderWidth, PropertyValue::Number(1.0)),
+            (PropertyId::BorderTopLeftRadius, PropertyValue::Number(0.0)),
+            (PropertyId::BorderRadius, PropertyValue::Number(8.0)),
+            (PropertyId::OverflowX, string("auto")),
+            (PropertyId::Overflow, string("hidden")),
+        ] {
+            style.set_property(property, &value);
+        }
+        assert_eq!(style.scroll_overflow(), OverflowValue::Auto);
+        assert!(matches!(
+            style.scrollbars(),
+            Some((
+                gpui_base::ScrollbarAxis::Horizontal,
+                gpui_base::ScrollbarMode::Scrolling
+            ))
+        ));
+
+        let mut element = style.apply(gpui::div());
+        let applied = element.style();
+        let length = |value| Some(gpui::px(value).into());
+        assert_eq!(applied.border_widths.top, length(1.0));
+        assert_eq!(applied.border_widths.bottom, length(2.0));
+        assert_eq!(applied.corner_radii.top_left, length(0.0));
+        assert_eq!(applied.corner_radii.top_right, length(8.0));
+        assert_eq!(applied.overflow.x, Some(gpui::Overflow::Scroll));
+        assert_eq!(applied.overflow.y, Some(gpui::Overflow::Hidden));
+        assert_eq!(applied.restrict_scroll_to_axis, Some(true));
     }
 
     #[test]

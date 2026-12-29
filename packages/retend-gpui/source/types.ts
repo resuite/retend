@@ -1,3 +1,5 @@
+import type { GpuiElement } from './tree/nodes.js';
+
 /** Value accepted for native length properties. Numbers are logical pixels. */
 export type DimensionValue = number | 'auto' | `${number}px` | `${number}%`;
 
@@ -247,6 +249,8 @@ export type GpuiTransformOrigin =
   | `${GpuiTransformOriginX} ${GpuiTransformOriginY}`
   | `${GpuiTransformOriginYKeyword} ${GpuiTransformOriginX}`;
 
+export type GpuiOverflow = 'visible' | 'clip' | 'hidden' | 'auto' | 'scroll';
+
 /** Author-style surface implemented by the Retend-owned native renderer. */
 export interface GpuiStyleDeclarations {
   display?: 'block' | 'flex' | 'none';
@@ -319,8 +323,18 @@ export interface GpuiStyleDeclarations {
   transformOrigin?: GpuiTransformOrigin;
 
   borderWidth?: number;
+  /** One side's width, over `borderWidth`. Every side has the same color. */
+  borderTopWidth?: number;
+  borderRightWidth?: number;
+  borderBottomWidth?: number;
+  borderLeftWidth?: number;
   borderColor?: GpuiColor;
   borderRadius?: number;
+  /** One corner's radius, over `borderRadius`. */
+  borderTopLeftRadius?: number;
+  borderTopRightRadius?: number;
+  borderBottomRightRadius?: number;
+  borderBottomLeftRadius?: number;
   /**
    * CSS `box-shadow` text: `none`, or comma-separated shadows such as
    * `0 1px 2px #0000000d, inset 0 1px 0 white`. Lengths are `px` or `0`, and
@@ -338,6 +352,10 @@ export interface GpuiStyleDeclarations {
   fontWeight?: number | 'normal' | 'bold';
   textAlign?: 'left' | 'center' | 'right';
   lineHeight?: number;
+  /** `ellipsis` ends text that does not fit with `…`. Needs `overflow: 'hidden'`. */
+  textOverflow?: 'clip' | 'ellipsis';
+  /** `tabular-nums` gives every digit the same width. */
+  fontVariantNumeric?: 'normal' | 'tabular-nums';
   /** Native cursor shown over this element. */
   cursor?:
     | 'auto'
@@ -367,7 +385,12 @@ export interface GpuiStyleDeclarations {
   /** Whether ordinary rendered text can be selected. Inherited by descendants. */
   userSelect?: 'text' | 'none';
   whiteSpace?: 'normal' | 'nowrap';
-  overflow?: 'visible' | 'clip' | 'hidden' | 'auto' | 'scroll';
+  overflow?: GpuiOverflow;
+  /** One axis, over `overflow`. */
+  overflowX?: GpuiOverflow;
+  overflowY?: GpuiOverflow;
+  /** `none` hides the scrollbars of an element that still scrolls. */
+  scrollbarWidth?: 'auto' | 'none';
 
   transitionProperty?: GpuiTransitionProperty | GpuiTransitionProperty[];
   transitionDuration?: string;
@@ -464,14 +487,26 @@ export interface GpuiAudioCustomProps {
   volume?: number;
 }
 
-export interface GpuiInputCustomProps {
+/** Props that change how the user may edit a text control. */
+interface GpuiTextEditingProps {
+  /** Ignores all input, and Tab skips the control. */
+  disabled?: boolean | null;
+  /** Lets the user select and copy the text, but not change it. */
+  readOnly?: boolean | null;
+}
+
+export interface GpuiInputCustomProps extends GpuiTextEditingProps {
+  /** `password` hides the characters. */
+  type?: 'text' | 'password';
+  /** Longest text the user can type. A paste that would exceed it is refused. */
+  maxLength?: number | null;
   /** Controlled single-line native value. */
   value?: string;
   /** Text shown while the control is empty. */
   placeholder?: string;
 }
 
-export interface GpuiTextareaCustomProps {
+export interface GpuiTextareaCustomProps extends GpuiTextEditingProps {
   /** Controlled multi-line native value. */
   value?: string;
   /** Text shown while the control is empty. */
@@ -492,8 +527,89 @@ export interface GpuiPoint {
   y: number;
 }
 
+/** The ARIA roles that reach screen readers. */
+export type GpuiRole =
+  | 'alert'
+  | 'alertdialog'
+  | 'article'
+  | 'button'
+  | 'cell'
+  | 'checkbox'
+  | 'columnheader'
+  | 'combobox'
+  | 'dialog'
+  | 'form'
+  | 'grid'
+  | 'gridcell'
+  | 'group'
+  | 'heading'
+  | 'img'
+  | 'link'
+  | 'list'
+  | 'listbox'
+  | 'listitem'
+  | 'main'
+  | 'menu'
+  | 'menubar'
+  | 'menuitem'
+  | 'menuitemcheckbox'
+  | 'menuitemradio'
+  | 'navigation'
+  | 'option'
+  | 'progressbar'
+  | 'radio'
+  | 'radiogroup'
+  | 'region'
+  | 'row'
+  | 'rowgroup'
+  | 'rowheader'
+  | 'search'
+  | 'searchbox'
+  | 'separator'
+  | 'slider'
+  | 'spinbutton'
+  | 'status'
+  | 'switch'
+  | 'tab'
+  | 'table'
+  | 'tablist'
+  | 'tabpanel'
+  | 'textbox'
+  | 'toolbar'
+  | 'tooltip'
+  | 'tree'
+  | 'treeitem';
+
+/** What screen readers are told about an element. */
+export interface GpuiAccessibilityProps {
+  role?: GpuiRole | null;
+  ariaLabel?: string | null;
+  ariaDescription?: string | null;
+  ariaSelected?: boolean | null;
+  ariaExpanded?: boolean | null;
+  ariaChecked?: boolean | 'mixed' | null;
+  ariaLevel?: number | null;
+  ariaPosInSet?: number | null;
+  ariaSetSize?: number | null;
+  ariaOrientation?: 'horizontal' | 'vertical' | null;
+  ariaValueNow?: number | null;
+  ariaValueMin?: number | null;
+  ariaValueMax?: number | null;
+  ariaValueText?: string | null;
+}
+
 /** Native anchored/deferred floating-layer configuration. */
 export interface GpuiAnchoredCustomProps {
+  /**
+   * Element to place the layer next to, wherever the layer is in the tree. The
+   * layer follows it, and is hidden while the element is not on screen.
+   */
+  anchor?: GpuiElement | null;
+  /**
+   * Keeps keyboard focus inside the layer while it is on screen, and gives the
+   * focus back afterwards, as `showModal()` does for `<dialog>`.
+   */
+  modal?: boolean;
   /** Explicit anchor position in window coordinates. Omit to anchor at this element's parent-relative slot. */
   position?: GpuiPoint | null;
   /** Side of the local trigger edge to place the floating content on. */
@@ -506,7 +622,7 @@ export interface GpuiAnchoredCustomProps {
   offset?: GpuiPoint | null;
   /** Collision policy when the layer would overflow the window. */
   fit?: 'switch' | 'snap';
-  /** Window-edge margin used by `fit="snap"`. */
+  /** Distance to keep from the window edge when the layer is moved back inside. @default 8 */
   snapMargin?: number;
   /** Paint in GPUI's deferred layer so the content floats above normal content. */
   deferred?: boolean;

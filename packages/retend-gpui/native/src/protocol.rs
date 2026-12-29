@@ -17,6 +17,19 @@ pub enum PropertyValue {
     Point(f64, f64),
 }
 
+impl PropertyValue {
+    pub fn as_u32(&self) -> Option<u32> {
+        match *self {
+            Self::Number(value)
+                if value.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&value) =>
+            {
+                Some(value as u32)
+            }
+            _ => None,
+        }
+    }
+}
+
 // Field order here is the binary wire order as well as the retained command shape.
 macro_rules! commands {
     ($reader:ident, $strings:ident; $($name:ident { $($field:ident: $type:ty = $read:expr),* $(,)? }),* $(,)?) => {

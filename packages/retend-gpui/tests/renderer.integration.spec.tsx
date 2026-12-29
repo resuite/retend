@@ -102,6 +102,78 @@ describe('Retend GPUI renderer on the Retend-owned native bridge', () => {
     );
   });
 
+  it('maps text editing, accessibility, and pointer capture props', () => {
+    const renderer = createRenderer();
+    const setProperty = vi.spyOn(renderer.host, 'setProperty');
+    const checked = Cell.source<boolean | 'mixed'>(false);
+
+    renderer.render(() => (
+      <div role="checkbox" ariaChecked={checked} ariaLabel="All" capturePointer>
+        <input type="password" maxLength={8} readOnly disabled />
+      </div>
+    ));
+    checked.set('mixed');
+    renderer.flush();
+
+    const calls = setProperty.mock.calls.map(([, property, value]) => [
+      property,
+      value,
+    ]);
+    expect(calls).toEqual(
+      expect.arrayContaining([
+        [PropertyId.Role, 'checkbox'],
+        [PropertyId.AriaChecked, false],
+        [PropertyId.AriaChecked, 'mixed'],
+        [PropertyId.AriaLabel, 'All'],
+        [PropertyId.CapturePointer, true],
+        [PropertyId.Type, 'password'],
+        [PropertyId.MaxLength, 8],
+        [PropertyId.ReadOnly, true],
+        [PropertyId.Disabled, true],
+      ])
+    );
+    expect(debugTree(renderer).poisoned).toBe(false);
+  });
+
+  it('sends the element a layer is attached to', () => {
+    const renderer = createRenderer();
+    const setProperty = vi.spyOn(renderer.host, 'setProperty');
+    const trigger = Cell.source<GpuiElement | null>(null);
+    const layer = Cell.source<GpuiElement | null>(null);
+
+    renderer.render(() => (
+      <div>
+        <anchored ref={layer} anchor={trigger} modal>
+          Layer
+        </anchored>
+        <button ref={trigger}>Open</button>
+      </div>
+    ));
+
+    const layerId = layer.get()?.id;
+    const anchors = setProperty.mock.calls
+      .filter(([, property]) => property === PropertyId.AnchoredAnchor)
+      .map(([, , value]) => value);
+    expect(anchors).toEqual([null, trigger.get()?.id]);
+    expect(setProperty).toHaveBeenCalledWith(
+      layerId,
+      PropertyId.AnchoredModal,
+      true
+    );
+    expect(debugTree(renderer).poisoned).toBe(false);
+  });
+
+  it('refuses an anchor that is not an element of the same window', () => {
+    const other = Cell.source<GpuiElement | null>(null);
+    createRenderer().render(() => <div ref={other} />);
+
+    for (const anchor of ['trigger', other.get()]) {
+      expect(() =>
+        createRenderer().render(() => <anchored anchor={anchor as never} />)
+      ).toThrow('anchor must be an element');
+    }
+  });
+
   it('exposes tabIndex with native focus and blur commands', () => {
     const renderer = createRenderer();
     const targetRef = Cell.source<GpuiElement | null>(null);

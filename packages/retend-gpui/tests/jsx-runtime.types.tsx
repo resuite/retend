@@ -1,4 +1,8 @@
-import type { GpuiWheelEvent } from '../source/index';
+import type {
+  GpuiElementResizeEvent,
+  GpuiFileDragEvent,
+  GpuiWheelEvent,
+} from '../source/index';
 
 function jsxTypingProbe() {
   const handleClick = () => {};
@@ -60,6 +64,17 @@ function jsxTypingProbe() {
     />
   );
 
+  const handleResize = (event: GpuiElementResizeEvent) => void event.width;
+  const handleDrop = (event: GpuiFileDragEvent) => void event.files;
+  const validSearch = (
+    <input type="password" maxLength={8} readOnly ariaLabel="Password" />
+  );
+  const validAnchored = (
+    <anchored anchor={null} modal role="dialog">
+      <div capturePointer onResize={handleResize} onDrop={handleDrop} />
+    </anchored>
+  );
+
   const invalidDivPlaceholder = (
     // @ts-expect-error placeholder styles are only available on text controls
     <div style={{ placeholder: { color: 'red' } }} />
@@ -69,6 +84,10 @@ function jsxTypingProbe() {
   // @ts-expect-error volume values must be numbers
   const invalidAudio = <audio volume="loud" />;
 
+  // @ts-expect-error unknown roles never reach screen readers
+  const invalidRole = <div role="banner" />;
+  // @ts-expect-error only inputs can limit their length
+  const invalidLength = <textarea maxLength={8} />;
   // @ts-expect-error textarea values are strings
   const invalidTextarea = <textarea value={123} />;
   // @ts-expect-error tabIndex is numeric
@@ -80,6 +99,10 @@ function jsxTypingProbe() {
     validButton,
     validPlaceholder,
     validAudio,
+    validSearch,
+    validAnchored,
+    invalidRole,
+    invalidLength,
     invalidPlaceholder,
     invalidDivPlaceholder,
     invalidAudio,
