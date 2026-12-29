@@ -9,6 +9,8 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex, OnceLock},
 };
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+use std::time::Duration;
 
 use napi::{
     bindgen_prelude::Function, threadsafe_function::ThreadsafeFunction, Error, Result, Status,
@@ -19,11 +21,19 @@ use crate::native_menu::MenuItem;
 
 pub(crate) type TrayId = u32;
 
+/// What an icon shows: one image file, or several in turn.
+#[napi(object)]
+#[derive(Clone)]
+pub struct NativeTrayImage {
+    pub frames: Vec<String>,
+    /// How long all frames take together, in milliseconds.
+    pub duration: f64,
+}
+
 #[napi(object)]
 #[derive(Clone)]
 pub struct NativeTrayOptions {
-    /// Path of the icon file.
-    pub icon: String,
+    pub icon: NativeTrayImage,
     /// macOS only: draw the icon as a template image.
     pub template: Option<bool>,
     pub tooltip: String,
@@ -45,12 +55,70 @@ pub struct NativeTrayEventPayload {
 // Only macOS uses every operation.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) enum TrayOperation {
-    SetIcon(String),
+    SetIcon(NativeTrayImage),
     SetTooltip(String),
     SetTitle(String),
     SetVisible(bool),
     /// An empty menu removes it.
     SetMenu(Vec<MenuItem>),
+}
+
+/// Frames are not changed more often than a common display can show them.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+const SHORTEST_FRAME: Duration = Duration::from_millis(16);
+
+/// The loaded images of an icon, all kept ready, and which of them is shown.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+struct Frames<T> {
+    images: Vec<T>,
+    duration: Duration,
+    shown: usize,
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+impl<T> Frames<T> {
+    fn load(
+        image: &NativeTrayImage,
+        load: impl FnMut(&String) -> std::result::Result<T, String>,
+    ) -> std::result::Result<Self, String> {
+        let images = image
+            .frames
+            .iter()
+            .map(load)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        if images.is_empty() {
+            return Err("a tray icon needs at least one image".to_string());
+        }
+        Ok(Self {
+            images,
+            duration: Duration::try_from_secs_f64(image.duration / 1000.0).unwrap_or_default(),
+            shown: 0,
+        })
+    }
+
+    fn current(&self) -> &T {
+        &self.images[self.shown]
+    }
+
+    /// How often to call [`Frames::advance`], or `None` for a still icon.
+    fn interval(&self) -> Option<Duration> {
+        let frames = u32::try_from(self.images.len()).ok()?;
+        (frames > 1 && !self.duration.is_zero())
+            .then(|| (self.duration / frames).max(SHORTEST_FRAME))
+    }
+
+    /// Moves to the frame for the time since the animation started, and
+    /// returns whether that is another one. Going by time, late timers skip
+    /// frames instead of slowing the animation down.
+    fn advance(&mut self, elapsed: Duration) -> bool {
+        if self.duration.is_zero() {
+            return false;
+        }
+        let progress = elapsed.as_secs_f64() / self.duration.as_secs_f64();
+        let frame = (progress.fract() * self.images.len() as f64) as usize;
+        let frame = frame.min(self.images.len() - 1);
+        std::mem::replace(&mut self.shown, frame) != frame
+    }
 }
 
 type TrayCallback =
@@ -111,6 +179,7 @@ mod imp {
         collections::HashMap,
         ffi::{c_char, CStr},
         sync::OnceLock,
+        time::Instant,
     };
 
     use cocoa::{
@@ -125,7 +194,9 @@ mod imp {
         sel, sel_impl,
     };
 
-    use super::{emit, MenuItem, NativeTrayOptions, TrayId, TrayOperation};
+    use super::{
+        emit, Frames, MenuItem, NativeTrayImage, NativeTrayOptions, TrayId, TrayOperation,
+    };
 
     /// Height of a menu bar icon, in points. The menu bar itself is taller.
     const ICON_HEIGHT: f64 = 18.0;
@@ -138,20 +209,10 @@ mod imp {
     const RIGHT_MOUSE_DOWN: usize = 3;
     const CONTROL_KEY: usize = 1 << 18;
 
-    struct Tray {
-        item: id,
-        target: id,
-        template: bool,
-        popover: bool,
-        menu: Vec<MenuItem>,
-    }
+    struct Image(id);
 
-    impl Tray {
-        unsafe fn button(&self) -> id {
-            unsafe { msg_send![self.item, button] }
-        }
-
-        unsafe fn set_icon(&self, path: &str) -> Result<(), String> {
+    impl Image {
+        unsafe fn load(path: &str, template: bool) -> Result<Self, String> {
             unsafe {
                 let name = ns_string(path);
                 let image: id = msg_send![class!(NSImage), alloc];
@@ -164,10 +225,84 @@ mod imp {
                     let width = size.width * ICON_HEIGHT / size.height;
                     let _: () = msg_send![image, setSize: NSSize::new(width, ICON_HEIGHT)];
                 }
-                let _: () = msg_send![image, setTemplate: if self.template { YES } else { NO }];
-                let _: () = msg_send![self.button(), setImage: image];
-                let _: () = msg_send![image, release];
+                let _: () = msg_send![image, setTemplate: if template { YES } else { NO }];
+                Ok(Self(image))
+            }
+        }
+    }
+
+    impl Drop for Image {
+        fn drop(&mut self) {
+            // SAFETY: This struct owns one reference to the image.
+            unsafe {
+                let _: () = msg_send![self.0, release];
+            }
+        }
+    }
+
+    /// The `NSTimer` that turns an animated icon. Its run loop retains it, and
+    /// it retains the tray's target, until it is invalidated.
+    struct Timer(id);
+
+    impl Drop for Timer {
+        fn drop(&mut self) {
+            // SAFETY: The timer is retained by this struct and runs on the
+            // main thread's run loop, where trays are used.
+            unsafe {
+                let _: () = msg_send![self.0, invalidate];
+                let _: () = msg_send![self.0, release];
+            }
+        }
+    }
+
+    struct Tray {
+        item: id,
+        target: id,
+        icon: Option<Frames<Image>>,
+        timer: Option<Timer>,
+        started: Instant,
+        template: bool,
+        popover: bool,
+        menu: Vec<MenuItem>,
+    }
+
+    impl Tray {
+        unsafe fn button(&self) -> id {
+            unsafe { msg_send![self.item, button] }
+        }
+
+        /// Shows an icon from its first frame on. The earlier icon stays if a
+        /// frame cannot be loaded.
+        unsafe fn set_icon(&mut self, image: &NativeTrayImage) -> Result<(), String> {
+            unsafe {
+                let template = self.template;
+                let icon = Frames::load(image, |path| Image::load(path, template))?;
+                self.timer = icon.interval().map(|interval| {
+                    let timer: id = msg_send![class!(NSTimer),
+                        timerWithTimeInterval: interval.as_secs_f64()
+                        target: self.target
+                        selector: sel!(trayTimerFired:)
+                        userInfo: nil
+                        repeats: YES];
+                    let _: id = msg_send![timer, retain];
+                    // The common modes keep the icon turning while a menu is open.
+                    let run_loop: id = msg_send![class!(NSRunLoop), mainRunLoop];
+                    let modes = ns_string("kCFRunLoopCommonModes");
+                    let _: () = msg_send![run_loop, addTimer: timer forMode: modes];
+                    Timer(timer)
+                });
+                self.started = Instant::now();
+                self.icon = Some(icon);
+                self.show_frame();
                 Ok(())
+            }
+        }
+
+        unsafe fn show_frame(&self) {
+            if let Some(icon) = &self.icon {
+                unsafe {
+                    let _: () = msg_send![self.button(), setImage: icon.current().0];
+                }
             }
         }
 
@@ -204,6 +339,7 @@ mod imp {
 
     impl Drop for Tray {
         fn drop(&mut self) {
+            self.timer = None;
             // SAFETY: Both objects are owned by this struct and are only used
             // on the main thread.
             unsafe {
@@ -250,6 +386,10 @@ mod imp {
                     tray_pressed as extern "C" fn(&Object, Sel, id),
                 );
                 class.add_method(
+                    sel!(trayTimerFired:),
+                    timer_fired as extern "C" fn(&Object, Sel, id),
+                );
+                class.add_method(
                     sel!(trayMenuItemSelected:),
                     menu_item_selected as extern "C" fn(&Object, Sel, id),
                 );
@@ -287,6 +427,20 @@ mod imp {
                 emit(tray_id, "click", None);
             }
         }
+    }
+
+    extern "C" fn timer_fired(this: &Object, _: Sel, _: id) {
+        let tray_id = unsafe { *this.get_ivar::<TrayId>("trayId") };
+        TRAYS.with(|trays| {
+            let mut trays = trays.borrow_mut();
+            let Some(tray) = trays.get_mut(&tray_id) else {
+                return;
+            };
+            let elapsed = tray.started.elapsed();
+            if tray.icon.as_mut().is_some_and(|icon| icon.advance(elapsed)) {
+                unsafe { tray.show_frame() };
+            }
+        });
     }
 
     extern "C" fn menu_item_selected(this: &Object, _: Sel, sender: id) {
@@ -345,9 +499,12 @@ mod imp {
             let _: id = msg_send![item, retain];
             let target: id = msg_send![target_class(), new];
             (*target).set_ivar::<TrayId>("trayId", tray_id);
-            let tray = Tray {
+            let mut tray = Tray {
                 item,
                 target,
+                icon: None,
+                timer: None,
+                started: Instant::now(),
                 template: options.template.unwrap_or(false),
                 popover: options.popover,
                 menu: Vec::new(),
@@ -374,8 +531,8 @@ mod imp {
                     return;
                 };
                 match operation {
-                    TrayOperation::SetIcon(path) => {
-                        if let Err(error) = unsafe { tray.set_icon(&path) } {
+                    TrayOperation::SetIcon(image) => {
+                        if let Err(error) = unsafe { tray.set_icon(&image) } {
                             eprintln!("[retend-gpui] {error}");
                         }
                     }
@@ -440,18 +597,22 @@ mod imp {
                 },
                 WindowsAndMessaging::{
                     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, GetSystemMetrics,
-                    GetWindowLongPtrW, PostMessageW, RegisterClassW, RegisterWindowMessageW,
-                    SetWindowLongPtrW, GWLP_USERDATA, HICON, SM_CXSMICON, WM_APP, WM_CONTEXTMENU,
-                    WM_LBUTTONDOWN, WM_NULL, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+                    GetWindowLongPtrW, KillTimer, PostMessageW, RegisterClassW,
+                    RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, GWLP_USERDATA, HICON,
+                    SM_CXSMICON, WM_APP, WM_CONTEXTMENU, WM_LBUTTONDOWN, WM_NULL, WM_TIMER,
+                    WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
                 },
             },
         },
     };
 
-    use super::{emit, MenuItem, NativeTrayOptions, TrayId, TrayOperation};
+    use super::{
+        emit, Frames, MenuItem, NativeTrayImage, NativeTrayOptions, TrayId, TrayOperation,
+    };
     use crate::platform::windows_icon;
 
     const ICON_ID: u32 = 1;
+    const TIMER_ID: usize = 1;
     const ICON_MESSAGE: u32 = WM_APP + 1;
     const ICON_EVENT: u32 = WM_APP + 2;
     const TASKBAR_CREATED: u32 = WM_APP + 3;
@@ -460,10 +621,21 @@ mod imp {
     /// Enter reports the same activation twice.
     const KEY_SELECT_REPEAT: Duration = Duration::from_millis(150);
 
+    struct Icon(HICON);
+
+    impl Drop for Icon {
+        fn drop(&mut self) {
+            // SAFETY: This struct owns the handle, and the shell keeps its own
+            // copy of an icon it shows.
+            let _ = unsafe { DestroyIcon(self.0) };
+        }
+    }
+
     struct Tray {
         /// Hidden window that receives the icon's messages and owns its menu.
         hwnd: HWND,
-        icon: HICON,
+        icon: Frames<Icon>,
+        started: Instant,
         tooltip: String,
         visible: bool,
         popover: bool,
@@ -479,7 +651,7 @@ mod imp {
                 uID: ICON_ID,
                 uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP,
                 uCallbackMessage: ICON_MESSAGE,
-                hIcon: self.icon,
+                hIcon: self.icon.current().0,
                 Anonymous: NOTIFYICONDATAW_0 {
                     uVersion: NOTIFYICON_VERSION_4,
                 },
@@ -515,12 +687,28 @@ mod imp {
             }
         }
 
-        fn set_icon(&mut self, path: &str) -> Result<(), String> {
-            let icon = load_icon(path)?;
-            let previous = std::mem::replace(&mut self.icon, icon);
+        /// Shows an icon from its first frame on. The earlier icon stays if a
+        /// frame cannot be loaded.
+        fn set_icon(&mut self, image: &NativeTrayImage) -> Result<(), String> {
+            self.icon = load_icon(image)?;
             self.update();
-            let _ = unsafe { DestroyIcon(previous) };
+            self.start_animation();
             Ok(())
+        }
+
+        fn start_animation(&mut self) {
+            self.started = Instant::now();
+            unsafe {
+                match self.icon.interval() {
+                    // Setting a timer again replaces it.
+                    Some(interval) => {
+                        SetTimer(Some(self.hwnd), TIMER_ID, interval.as_millis() as u32, None);
+                    }
+                    None => {
+                        let _ = KillTimer(Some(self.hwnd), TIMER_ID);
+                    }
+                }
+            }
         }
     }
 
@@ -529,11 +717,9 @@ mod imp {
             if self.visible {
                 self.notify(NIM_DELETE);
             }
-            // SAFETY: Both handles belong to this struct, on this thread.
-            unsafe {
-                let _ = DestroyIcon(self.icon);
-                let _ = DestroyWindow(self.hwnd);
-            }
+            // SAFETY: The window belongs to this struct, on this thread. Its
+            // timer goes with it.
+            let _ = unsafe { DestroyWindow(self.hwnd) };
         }
     }
 
@@ -541,10 +727,13 @@ mod imp {
         static TRAYS: RefCell<HashMap<TrayId, Tray>> = RefCell::new(HashMap::new());
     }
 
-    fn load_icon(path: &str) -> Result<HICON, String> {
+    fn load_icon(image: &NativeTrayImage) -> Result<Frames<Icon>, String> {
         let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32;
-        windows_icon::load_sized(Path::new(path), size)
-            .map_err(|error| format!("could not load the tray icon at {path}: {error}"))
+        Frames::load(image, |path| {
+            windows_icon::load_sized(Path::new(path), size)
+                .map(Icon)
+                .map_err(|error| format!("could not load the tray icon at {path}: {error}"))
+        })
     }
 
     /// Copies as much of the text as fits without splitting a character.
@@ -631,6 +820,16 @@ mod imp {
                 });
                 LRESULT(0)
             }
+            WM_TIMER => {
+                TRAYS.with(|trays| {
+                    if let Some(tray) = trays.borrow_mut().get_mut(&tray_id) {
+                        if tray.icon.advance(tray.started.elapsed()) {
+                            tray.update();
+                        }
+                    }
+                });
+                LRESULT(0)
+            }
             message if message != 0 && message == taskbar_created() => repost(TASKBAR_CREATED),
             _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
         }
@@ -696,16 +895,12 @@ mod imp {
 
     pub(crate) fn create(tray_id: TrayId, options: NativeTrayOptions) -> Result<(), String> {
         let icon = load_icon(&options.icon)?;
-        let hwnd = match create_window(tray_id) {
-            Ok(hwnd) => hwnd,
-            Err(error) => {
-                let _ = unsafe { DestroyIcon(icon) };
-                return Err(format!("could not create the tray window: {error}"));
-            }
-        };
-        let tray = Tray {
+        let hwnd = create_window(tray_id)
+            .map_err(|error| format!("could not create the tray window: {error}"))?;
+        let mut tray = Tray {
             hwnd,
             icon,
+            started: Instant::now(),
             tooltip: options.tooltip,
             visible: options.visible,
             popover: options.popover,
@@ -714,6 +909,7 @@ mod imp {
         };
         taskbar_created();
         tray.add();
+        tray.start_animation();
         TRAYS.with(|trays| trays.borrow_mut().insert(tray_id, tray));
         Ok(())
     }
@@ -725,8 +921,8 @@ mod imp {
                 return;
             };
             match operation {
-                TrayOperation::SetIcon(path) => {
-                    if let Err(error) = tray.set_icon(&path) {
+                TrayOperation::SetIcon(image) => {
+                    if let Err(error) = tray.set_icon(&image) {
                         eprintln!("[retend-gpui] {error}");
                     }
                 }
@@ -771,4 +967,64 @@ mod imp {
     pub(crate) fn apply(_: TrayId, _: TrayOperation) {}
 
     pub(crate) fn destroy(_: TrayId) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frames(count: usize, duration: f64) -> Frames<String> {
+        let image = NativeTrayImage {
+            frames: (0..count).map(|frame| frame.to_string()).collect(),
+            duration,
+        };
+        Frames::load(&image, |path| Ok(path.clone())).unwrap()
+    }
+
+    #[test]
+    fn an_animated_icon_follows_the_time_since_it_started() {
+        let mut icon = frames(4, 400.0);
+        assert_eq!(icon.interval(), Some(Duration::from_millis(100)));
+        assert_eq!(icon.current(), "0");
+
+        assert!(!icon.advance(Duration::from_millis(50)));
+        assert!(icon.advance(Duration::from_millis(150)));
+        assert_eq!(icon.current(), "1");
+        // A late timer skips frames, and the next pass starts over.
+        assert!(icon.advance(Duration::from_millis(399)));
+        assert_eq!(icon.current(), "3");
+        assert!(icon.advance(Duration::from_millis(1210)));
+        assert_eq!(icon.current(), "0");
+    }
+
+    #[test]
+    fn one_image_needs_no_timer() {
+        let mut icon = frames(1, 0.0);
+        assert_eq!(icon.interval(), None);
+        assert!(!icon.advance(Duration::from_secs(5)));
+        assert_eq!(frames(1, 1000.0).interval(), None);
+    }
+
+    #[test]
+    fn frames_are_not_shown_faster_than_a_display_can() {
+        assert_eq!(frames(100, 100.0).interval(), Some(SHORTEST_FRAME));
+    }
+
+    #[test]
+    fn an_icon_loads_completely_or_not_at_all() {
+        let image = NativeTrayImage {
+            frames: vec!["good".into(), "bad".into()],
+            duration: 100.0,
+        };
+        let loaded = Frames::load(&image, |path| match path.as_str() {
+            "bad" => Err("unreadable".to_string()),
+            _ => Ok(()),
+        });
+        assert_eq!(loaded.err().as_deref(), Some("unreadable"));
+        let empty = NativeTrayImage {
+            frames: Vec::new(),
+            duration: 0.0,
+        };
+        assert!(Frames::load(&empty, |_| Ok(())).is_err());
+    }
 }

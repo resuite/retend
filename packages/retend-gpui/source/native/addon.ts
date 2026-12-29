@@ -156,8 +156,13 @@ interface NativeMenuSeparatorItem {
 
 export type NativeMenuItem = NativeMenuActionItem | NativeMenuSeparatorItem;
 
+export interface NativeTrayImage {
+  frames: readonly string[];
+  duration: number;
+}
+
 export interface NativeTrayOptions {
-  icon: string;
+  icon: NativeTrayImage;
   template?: boolean;
   tooltip: string;
   title: string;
@@ -171,7 +176,7 @@ export type NativeTrayEventPayload =
 
 export interface NativeTrayBinding {
   readonly trayId: number;
-  setIcon(path: string): void;
+  setIcon(image: NativeTrayImage): void;
   setTooltip(tooltip: string): void;
   setTitle(title: string): void;
   setVisible(visible: boolean): void;

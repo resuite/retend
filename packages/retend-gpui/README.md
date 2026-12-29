@@ -307,8 +307,29 @@ export default class Application implements GpuiApplication<object> {
 ```
 
 - `title`, `tooltip`, `icon`, and `visible` are writable Cells. `title` is text beside the icon, on macOS only. Set `icon` to an imported image (`import busy from './busy.svg'`) or to a path under Vite's public directory; paths relative to a source file do not exist in a packaged application.
+- `icon` also takes an animation, `{ frames, duration }`: images shown in turn, over and over, with `duration` the milliseconds one round takes. The frames are loaded once and changed natively. An animated SVG or image file shows as a still picture.
 - `open` is a readonly Cell, and `show()`, `hide()`, and `toggle()` change it.
 - `setMenu(items, onSelect)` sets the menu that a right click opens, with the same items as `useWindow().showMenu()`. Without a popover, a left click opens it too. There is no default menu, so give the user a way to quit.
+
+To animate the icon while the application is busy:
+
+```ts
+import idle from './tray-icon.svg';
+
+const working = {
+  frames: Object.values(
+    import.meta.glob<string>('./tray-working/*.svg', {
+      eager: true,
+      import: 'default',
+    })
+  ),
+  duration: 1100,
+};
+
+useTray().icon.set(working);
+// Once done:
+useTray().icon.set(idle);
+```
 
 While the icon is visible, closing the last window does not end the application. It ends on `quitApp()`, or once the icon is hidden and no window is open. `openWindow(options)` opens a window without needing another one.
 

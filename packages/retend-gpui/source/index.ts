@@ -29,7 +29,11 @@ export type {
   GpuiSystemTheme,
 } from './system.js';
 export { useTray } from './tray.js';
-export type { GpuiTray, GpuiTrayPopoverOptions } from './tray.js';
+export type {
+  GpuiTray,
+  GpuiTrayAnimation,
+  GpuiTrayPopoverOptions,
+} from './tray.js';
 export { useWindow } from './window.js';
 export type {
   GpuiWindow,

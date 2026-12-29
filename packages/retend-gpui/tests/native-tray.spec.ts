@@ -20,7 +20,7 @@ it.runIf(process.platform === 'darwin')(
           const icon = ${JSON.stringify(icon)};
           const tray = new addon.NativeTrayBinding(
             {
-              icon,
+              icon: { frames: [icon], duration: 0 },
               template: true,
               tooltip: 'Test',
               title: '2',
@@ -30,7 +30,7 @@ it.runIf(process.platform === 'darwin')(
             () => {}
           );
           addon.startEventPump(() => {});
-          tray.setIcon(icon);
+          tray.setIcon({ frames: [icon, icon, icon], duration: 90 });
           tray.setTitle('');
           tray.setTooltip('');
           tray.setMenu([{ id: 'quit', label: 'Quit' }, { separator: true }]);

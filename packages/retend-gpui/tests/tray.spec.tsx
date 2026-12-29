@@ -209,7 +209,7 @@ describe('tray icon', () => {
     });
 
     expect(native.tray!.options).toEqual({
-      icon,
+      icon: { frames: [icon], duration: 0 },
       template: true,
       tooltip: 'From init',
       title: '2',
@@ -243,11 +243,20 @@ describe('tray icon', () => {
     setAssetBase(directory);
 
     tray.icon.set('/assets/busy.svg');
-    expect(native.setIcon).toHaveBeenLastCalledWith(busy);
+    expect(native.setIcon).toHaveBeenLastCalledWith({
+      frames: [busy],
+      duration: 0,
+    });
     tray.icon.set(pathToFileURL(busy).href);
-    expect(native.setIcon).toHaveBeenLastCalledWith(busy);
+    expect(native.setIcon).toHaveBeenLastCalledWith({
+      frames: [busy],
+      duration: 0,
+    });
     tray.icon.set(icon);
-    expect(native.setIcon).toHaveBeenLastCalledWith(icon);
+    expect(native.setIcon).toHaveBeenLastCalledWith({
+      frames: [icon],
+      duration: 0,
+    });
 
     let failure: unknown;
     try {
@@ -259,7 +268,45 @@ describe('tray icon', () => {
     expect((failure as CellUpdateError).errors[0].message).toContain(
       'Import the image'
     );
-    expect(native.setIcon).toHaveBeenLastCalledWith(icon);
+    expect(native.setIcon).toHaveBeenLastCalledWith({
+      frames: [icon],
+      duration: 0,
+    });
+  });
+
+  it('hands all frames of an animation over at once', async () => {
+    const frames = ['/turn-1.svg', '/turn-2.svg'];
+    for (const frame of frames) {
+      fs.writeFileSync(path.join(directory, frame), '<svg/>');
+    }
+    const files = frames.map((frame) => path.join(directory, frame));
+    await start({
+      init() {
+        setAssetBase(directory);
+        useTray().icon.set({ frames, duration: 1100 });
+      },
+    });
+    expect(native.tray!.options.icon).toEqual({
+      frames: files,
+      duration: 1100,
+    });
+
+    const { icon: current } = useTray();
+    current.set({ frames: frames.toReversed(), duration: 500 });
+    expect(native.setIcon).toHaveBeenLastCalledWith({
+      frames: files.toReversed(),
+      duration: 500,
+    });
+
+    native.setIcon.mockClear();
+    const error = vi.spyOn(console, 'error').mockReturnValue();
+    expect(() => current.set({ frames: [], duration: 500 })).toThrow();
+    expect(() => current.set({ frames, duration: 0 })).toThrow();
+    expect(() =>
+      current.set({ frames: ['/missing.svg'], duration: 500 })
+    ).toThrow();
+    expect(native.setIcon).not.toHaveBeenCalled();
+    error.mockRestore();
   });
 
   it('reports the chosen menu item with its declared ID type', async () => {

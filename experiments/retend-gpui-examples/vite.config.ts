@@ -22,7 +22,7 @@ export default defineConfig({
         icon: './source/tray-icon.svg',
         tooltip: 'Retend GPUI',
         template: true,
-        popover: { path: '/tray', width: 320, height: 220 },
+        popover: { path: '/tray', width: 320, height: 264 },
       },
     }),
   ],

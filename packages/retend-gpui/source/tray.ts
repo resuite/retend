@@ -5,6 +5,7 @@ import { getGlobalContext } from 'retend/context';
 import type {
   NativeTrayBinding,
   NativeTrayEventPayload,
+  NativeTrayImage,
 } from './native/addon.js';
 
 import { resolveAssetFile } from './assets.js';
@@ -43,6 +44,14 @@ export interface GpuiTrayConfig {
   popover?: GpuiTrayPopoverOptions;
 }
 
+/** Images that the tray icon shows in turn, over and over. */
+export interface GpuiTrayAnimation {
+  /** The images in order, given like a still {@link GpuiTray.icon}. */
+  frames: readonly string[];
+  /** How long all frames take together, in milliseconds. */
+  duration: number;
+}
+
 /** The application's tray icon. */
 export interface GpuiTray {
   /** Whether the popover is shown. */
@@ -53,9 +62,10 @@ export interface GpuiTray {
   readonly tooltip: SourceCell<string>;
   /**
    * The current icon. Set it to an imported image or to a path under Vite's
-   * public directory, both of which exist in packaged applications too.
+   * public directory, both of which exist in packaged applications too, or to
+   * an animation made of them.
    */
-  readonly icon: SourceCell<string>;
+  readonly icon: SourceCell<string | GpuiTrayAnimation>;
   /**
    * Whether the icon is shown. The application keeps running without windows
    * while it is, and ends when it is hidden and no window is open.
@@ -99,7 +109,7 @@ export class RuntimeGpuiTray implements GpuiTray {
   readonly open: SourceCell<boolean>;
   readonly title: SourceCell<string>;
   readonly tooltip: SourceCell<string>;
-  readonly icon: SourceCell<string>;
+  readonly icon: SourceCell<string | GpuiTrayAnimation>;
   readonly visible: SourceCell<boolean>;
   readonly #config: GpuiTrayConfig;
   #menu: readonly GpuiMenuItem[] = [];
@@ -118,12 +128,12 @@ export class RuntimeGpuiTray implements GpuiTray {
     this.open = Cell.source(false);
     this.title = Cell.source('');
     this.tooltip = Cell.source(config.tooltip ?? '');
-    this.icon = Cell.source(config.icon);
+    this.icon = Cell.source<string | GpuiTrayAnimation>(config.icon);
     this.visible = Cell.source(true);
 
     this.title.listen((title) => this.#native?.setTitle(title));
     this.tooltip.listen((tooltip) => this.#native?.setTooltip(tooltip));
-    this.icon.listen((icon) => this.#native?.setIcon(this.#iconFile(icon)));
+    this.icon.listen((icon) => this.#native?.setIcon(this.#nativeImage(icon)));
     this.visible.listen((visible) => {
       if (!visible) this.hide();
       if (!this.#native) return;
@@ -155,7 +165,7 @@ export class RuntimeGpuiTray implements GpuiTray {
     if (popover) this.#attachPopover(popover);
     this.#native = new (loadNativeAddon().NativeTrayBinding)(
       {
-        icon: this.#iconFile(this.icon.peek()),
+        icon: this.#nativeImage(this.icon.peek()),
         template: this.#config.template,
         tooltip: this.tooltip.peek(),
         title: this.title.peek(),
@@ -252,8 +262,19 @@ export class RuntimeGpuiTray implements GpuiTray {
     this.#popover?.host.showPopover(this.#native.trayId);
   }
 
-  #iconFile(icon: string): string {
-    return icon === this.#config.icon ? icon : resolveTrayIcon(icon);
+  #nativeImage(icon: string | GpuiTrayAnimation): NativeTrayImage {
+    if (typeof icon === 'string') {
+      const file = icon === this.#config.icon ? icon : resolveTrayIcon(icon);
+      return { frames: [file], duration: 0 };
+    }
+    const { frames, duration } = icon;
+    if (frames.length === 0) {
+      throw new TypeError('A tray animation needs at least one frame.');
+    }
+    if (!Number.isFinite(duration) || duration <= 0) {
+      throw new TypeError('A tray animation needs a finite positive duration.');
+    }
+    return { frames: frames.map(resolveTrayIcon), duration };
   }
 
   #handleNativeEvent(event: NativeTrayEventPayload): void {

@@ -537,8 +537,8 @@ impl NativeTrayBinding {
     }
 
     #[napi]
-    pub fn set_icon(&self, path: String) {
-        platform::dispatch_tray(self.id, TrayOperation::SetIcon(path));
+    pub fn set_icon(&self, image: tray::NativeTrayImage) {
+        platform::dispatch_tray(self.id, TrayOperation::SetIcon(image));
     }
 
     #[napi]
