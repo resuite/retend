@@ -163,6 +163,8 @@ struct RuntimeState {
     released_outside: bool,
     dragged_over: HashSet<NodeId>,
     drop_target: Option<NodeId>,
+    /// How far the content starts below the top of the window.
+    content_top: Pixels,
 }
 
 impl RuntimeState {
@@ -835,6 +837,15 @@ impl RuntimeStateRegistry {
 
     /// The most recently painted box in window coordinates, transforms
     /// included; the same rectangle `measure` reports.
+    #[cfg(test)]
+    pub(crate) fn measured_top(&self, id: NodeId) -> f32 {
+        measure(&self.0.borrow(), id).y as f32
+    }
+
+    pub fn set_content_top(&self, top: Pixels) {
+        self.0.borrow_mut().content_top = top;
+    }
+
     pub fn client_bounds(&self, id: NodeId) -> Option<Bounds<Pixels>> {
         self.0
             .borrow()
@@ -1554,7 +1565,7 @@ fn measure(state: &RuntimeState, id: NodeId) -> Measurement {
     let client = target_node.transform.transform_bounds(target);
     Measurement {
         x: f64::from(f32::from(client.origin.x)),
-        y: f64::from(f32::from(client.origin.y)),
+        y: f64::from(f32::from(client.origin.y - state.content_top)),
         width: f64::from(f32::from(client.size.width)),
         height: f64::from(f32::from(client.size.height)),
         scroll_width: f64::from(scroll_width),

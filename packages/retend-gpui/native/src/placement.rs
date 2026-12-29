@@ -99,7 +99,7 @@ impl Element for FloatingLayer {
     }
 
     /// The element itself covers its parent. The layer lives in a box of the
-    /// window's size inside it, so its text wraps and its percentages resolve
+    /// content's size inside it, so its text wraps and its percentages resolve
     /// as with `position: fixed` in a browser.
     fn request_layout(
         &mut self,
@@ -114,7 +114,7 @@ impl Element for FloatingLayer {
             ..Style::default()
         };
         let viewport = Style {
-            size: window.viewport_size().map(Into::into),
+            size: crate::title_bar::content_area(window).size.map(Into::into),
             ..absolute.clone()
         };
         let viewport = window.request_layout(viewport, [layer], cx);
@@ -144,12 +144,13 @@ impl Element for FloatingLayer {
             };
             from_window.transform_bounds(bounds)
         } else if let Some((x, y)) = self.config.position {
-            let position = Bounds::new(point(px(x), px(y)), Size::default());
+            let area = crate::title_bar::content_area(window);
+            let position = Bounds::new(area.origin + point(px(x), px(y)), Size::default());
             from_window.transform_bounds(position)
         } else {
             parent
         };
-        let area = Bounds::new(Point::default(), window.viewport_size());
+        let area = crate::title_bar::content_area(window);
         let layer = window.layout_bounds(*layer);
         let origin = place(
             anchor,

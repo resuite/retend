@@ -261,6 +261,8 @@ macOS support requires Apple Silicon (arm64). Intel Macs are not supported: ther
 
 The macOS GPUI backend is a patched `gpui-pre-macos` 0.3.4 snapshot. The patched crate lives in the sibling `gpui-pre` repo (`crates/gpui-pre-macos`), not in this tree. The patch adds an embedded NSApplication / CFRunLoop pump so GPUI can run inside the Node/napi process.
 
+On Linux, windows have the title bar of the desktop. Where the desktop draws none, as GNOME does on Wayland, Retend draws one in the light or dark mode of the system, with the buttons that the user has chosen. It lies outside your content: `useWindow().height`, `measure()` and pointer positions start below it.
+
 The Retend-owned runtime owns process keep-alive while native windows exist. On macOS a `CVDisplayLink` hops onto the process main thread to pump AppKit/GPUI at display refresh; applications do not run a JavaScript frame timer. `retend-gpui` is a native renderer and does not run in a browser.
 
 ## Lower-level API

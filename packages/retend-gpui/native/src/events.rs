@@ -621,7 +621,8 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-pub fn emit(window_id: WindowId, payload: NativeEventPayload) {
+pub fn emit(window_id: WindowId, mut payload: NativeEventPayload) {
+    crate::title_bar::to_content(window_id, &mut payload);
     #[cfg(test)]
     TEST_EMITTED_EVENTS.with(|events| events.borrow_mut().push((window_id, payload.clone())));
     if let Some(transport) = transport(window_id) {

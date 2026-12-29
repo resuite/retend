@@ -8,8 +8,8 @@ use std::time::Duration;
 mod windows_icon;
 
 use gpui::{
-    div, prelude::*, px, rgb, size, App, Bounds, Context, Render, Subscription, Window,
-    WindowAppearance, WindowBounds, WindowHandle, WindowOptions,
+    div, prelude::*, px, rgb, size, App, Bounds, Context, Pixels, Render, SharedString, Size,
+    Subscription, Window, WindowAppearance, WindowBounds, WindowHandle, WindowOptions,
 };
 
 #[cfg(test)]
@@ -26,6 +26,16 @@ pub(crate) struct RetendRootView {
     window_id: WindowId,
     runtime_state: RuntimeStateRegistry,
     last_window_size: Option<(f32, f32)>,
+    title: SharedString,
+    /// The height that the window has for its title bar when it is not
+    /// fullscreen.
+    title_bar: Pixels,
+    /// The size that the window was opened with, without a title bar.
+    opened: Size<Pixels>,
+    /// Whether the window was maximized or fullscreen before.
+    was_expanded: bool,
+    /// Whether the pointer is down on the title bar, to move the window.
+    pub(crate) moves_window: bool,
     _window_observers: Option<(Subscription, Subscription, Subscription)>,
 }
 
@@ -268,7 +278,11 @@ fn execute_window_operation(
                 runtime.destroy_nodes(ids);
                 cx.notify();
             }
-            WindowOperation::SetTitle(title) => window.set_window_title(title),
+            WindowOperation::SetTitle(title) => {
+                window.set_window_title(title);
+                view.title = title.clone().into();
+                cx.notify();
+            }
             WindowOperation::ShowMenu(items, x, y, responder) => {
                 crate::native_menu::show(items.clone(), *x, *y, window, cx, responder.clone());
             }
@@ -314,6 +328,7 @@ impl Render for RetendRootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_id = self.window_id;
         let runtime_state = self.runtime_state.clone();
+        runtime_state.set_content_top(crate::title_bar::height(window));
         let content = crate::runtime().lock().ok().and_then(|mut tree| {
             let native_window = tree.windows.get(&window_id)?;
             let root_id = native_window.root_id;
@@ -366,10 +381,11 @@ impl Render for RetendRootView {
             ))
         });
 
-        match content {
+        let content = match content {
             Some(content) => content,
             None => crate::render::root_container().into_any_element(),
-        }
+        };
+        crate::title_bar::frame(content, self.title.clone(), window_id, window, cx)
     }
 }
 
@@ -413,6 +429,11 @@ impl RetendRootView {
             window_id,
             runtime_state,
             last_window_size: None,
+            title: SharedString::default(),
+            title_bar: px(0.0),
+            opened: Size::default(),
+            was_expanded: false,
+            moves_window: false,
             _window_observers: None,
         }
     }
@@ -422,14 +443,25 @@ impl RetendRootView {
         constraints: WindowSizeConstraints,
         window: &mut Window,
     ) -> Option<crate::events::NativeWindowEventPayload> {
-        let current = window.viewport_size();
-        let current = (f32::from(current.width), f32::from(current.height));
-        let size = if window.is_fullscreen() || window.is_maximized() {
-            current
+        let viewport = window.viewport_size();
+        let expanded = window.is_fullscreen() || window.is_maximized();
+        let restored = std::mem::replace(&mut self.was_expanded, expanded) && !expanded;
+        let size = if expanded {
+            let content = crate::title_bar::content_area(window).size;
+            (f32::from(content.width), f32::from(content.height))
         } else {
-            let constrained = constraints.clamp(current.0, current.1);
-            if constrained != current {
-                window.resize(size(px(constrained.0), px(constrained.1)));
+            // GPUI restores the size it opened the window with until the user
+            // resizes it, which has no room for the title bar.
+            if restored && viewport == self.opened {
+                self.title_bar = px(0.0);
+            }
+            // A title bar that appears or goes leaves the content its size.
+            let content = viewport.height - self.title_bar;
+            self.title_bar = crate::title_bar::height(window);
+            let constrained = constraints.clamp(viewport.width.into(), content.into());
+            let outer = size(px(constrained.0), px(constrained.1) + self.title_bar);
+            if outer != viewport {
+                window.resize(outer);
             }
             constrained
         };
@@ -587,8 +619,13 @@ where
                 crate::events::NativeWindowEventPayload::activation(window.is_window_active()),
             );
         }),
-        cx.observe_window_appearance(window, move |_, window, _| {
+        // Also runs when the desktop starts or stops drawing the title bar.
+        cx.observe_window_appearance(window, move |view, window, cx| {
             emit_appearance(window_id, system_preferences_event(window));
+            if let Some(payload) = view.window_size_event(constraints, window) {
+                emit_appearance(window_id, payload);
+            }
+            cx.notify();
         }),
     )
 }
@@ -643,6 +680,11 @@ fn open_gpui_window(
             titlebar.title = Some(title.into());
         }
     }
+    let view_title = window_options
+        .titlebar
+        .as_ref()
+        .and_then(|titlebar| titlebar.title.clone())
+        .unwrap_or_default();
     let handle = cx
         .open_window(window_options, move |window, cx| {
             #[cfg(target_os = "windows")]
@@ -656,6 +698,11 @@ fn open_gpui_window(
                     window_id,
                     runtime_state: RuntimeStateRegistry::default(),
                     last_window_size: None,
+                    title: view_title,
+                    title_bar: px(0.0),
+                    opened: size(px(width), px(height)),
+                    was_expanded: false,
+                    moves_window: false,
                     _window_observers: None,
                 };
                 if let Some(payload) = view.window_size_event(constraints, window) {
@@ -684,8 +731,15 @@ fn open_gpui_window(
     Ok(handle)
 }
 
+/// What the close button of the desktop's own title bar does.
+pub(crate) fn close_from_title_bar(window_id: WindowId, window: &mut Window) {
+    mark_window_closed(window_id);
+    window.remove_window();
+}
+
 fn mark_window_closed(window_id: WindowId) {
     crate::events::emit_close(window_id);
+    crate::title_bar::set_shown(window_id, px(0.0));
     if let Ok(mut tree) = crate::runtime().lock() {
         crate::audio::close(window_id);
         tree.close_window(window_id);
@@ -1868,6 +1922,115 @@ mod tests {
             })
             .unwrap();
         assert_eq!(replaced, ("z".to_string(), 1..1, None));
+    }
+
+    #[gpui::test]
+    fn a_title_bar_is_outside_the_application(cx: &mut TestAppContext) {
+        cx.update(crate::render::init);
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let (box_id, layer_id) = (root_id + 1, root_id + 2);
+        let insert = |child_id| Command::InsertChild {
+            parent_id: root_id,
+            child_id,
+            before_id: 0,
+        };
+        let sized = |id| Command::SetStyle {
+            id,
+            properties: vec![
+                (PropertyId::Width, PropertyValue::Number(100.0)),
+                (PropertyId::Height, PropertyValue::Number(40.0)),
+            ],
+        };
+        let window_id = {
+            let mut tree = crate::runtime().lock().unwrap();
+            let window_id = tree.create_window(root_id).unwrap();
+            tree.apply_commands(
+                window_id,
+                vec![
+                    Command::CreateNode {
+                        id: box_id,
+                        kind: ElementKind::Container,
+                    },
+                    sized(box_id),
+                    Command::SubscribeEvent {
+                        id: box_id,
+                        event: NativeEventId::Click,
+                    },
+                    insert(box_id),
+                    Command::CreateNode {
+                        id: layer_id,
+                        kind: ElementKind::Anchored,
+                    },
+                    sized(layer_id),
+                    Command::SetProperty {
+                        id: layer_id,
+                        property: PropertyId::AnchoredPosition,
+                        value: PropertyValue::Point(130.0, 50.0),
+                    },
+                    insert(layer_id),
+                ],
+            )
+            .unwrap();
+            window_id
+        };
+        let runtime_state = RuntimeStateRegistry::default();
+        let (view, cx) = cx.add_window_view({
+            let runtime_state = runtime_state.clone();
+            move |_, _| RetendRootView::for_test(window_id, runtime_state)
+        });
+        let unconstrained = WindowSizeConstraints {
+            min_width: None,
+            min_height: None,
+            max_width: None,
+            max_height: None,
+        };
+        // Reports a new size as the desktop would, and returns the height of
+        // the window with the height that the application hears of, if any.
+        let update = |cx: &mut gpui::VisualTestContext| {
+            let (event, outer) = view.update_in(cx, |view, window, cx| {
+                cx.notify();
+                let event = view.window_size_event(unconstrained, window);
+                (event, window.window_bounds().get_bounds().size)
+            });
+            cx.simulate_resize(outer);
+            cx.run_until_parked();
+            (
+                f64::from(outer.height),
+                event.map(|event| event.height.unwrap()),
+            )
+        };
+        let tops = |id| {
+            let painted = runtime_state.client_bounds(id).unwrap().origin.y;
+            (f32::from(painted), runtime_state.measured_top(id))
+        };
+
+        let (content, heard) = update(cx);
+        assert_eq!(heard, Some(content));
+        assert_eq!(tops(box_id), (0.0, 0.0));
+        assert_eq!(tops(layer_id), (50.0, 50.0));
+
+        // The window grows by the bar, and the application notices nothing.
+        crate::title_bar::set_test_decorated(true);
+        assert_eq!(update(cx), (content + 36.0, None));
+        assert_eq!(update(cx), (content + 36.0, None));
+        assert_eq!(tops(box_id), (36.0, 0.0));
+        assert_eq!(tops(layer_id), (86.0, 50.0));
+
+        crate::events::take_test_emitted_events();
+        for y in [15.0, 36.0 + 15.0] {
+            cx.simulate_click(gpui::point(px(10.0), px(y)), gpui::Modifiers::default());
+        }
+        let clicks: Vec<_> = crate::events::take_test_emitted_events()
+            .into_iter()
+            .filter(|(_, event)| event.event_id == NativeEventId::Click as u16)
+            .map(|(_, event)| (event.target_id, event.client_x, event.client_y))
+            .collect();
+        assert_eq!(clicks, vec![(box_id, 10.0, 15.0)]);
+
+        crate::title_bar::set_test_decorated(false);
+        assert_eq!(update(cx), (content, None));
+        assert_eq!(tops(box_id), (0.0, 0.0));
+        crate::runtime().lock().unwrap().close_window(window_id);
     }
 
     #[gpui::test]

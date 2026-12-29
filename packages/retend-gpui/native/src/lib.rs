@@ -25,6 +25,7 @@ mod render;
 mod runtime_state;
 mod selectable_text;
 mod style;
+mod title_bar;
 mod transform;
 mod tree;
 mod wheel;
