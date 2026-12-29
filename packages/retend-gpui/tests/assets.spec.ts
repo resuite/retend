@@ -61,10 +61,27 @@ it('finds public and imported assets in development', () => {
     expect(resolveAssetSource(path.posix.join('/@fs/', imported))).toBe(
       url(imported)
     );
+    // Vite marks a changed file with a query, and encodes its URLs.
+    expect(resolveAssetSource('/source/busy.svg?t=1798527925289')).toBe(
+      url(imported)
+    );
+    const spaced = path.join(root, 'source', 'my icon.svg');
+    fs.writeFileSync(spaced, '<svg/>');
+    expect(resolveAssetSource('/source/my%20icon.svg')).toBe(url(spaced));
     expect(resolveAssetSource('/missing.svg')).toBe(
       url(path.join(root, 'public', 'missing.svg'))
     );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+it('decodes the URLs of packaged assets, and accepts unencoded public paths', () => {
+  setAssetBase('/app');
+  const url = (file: string): string => pathToFileURL(file).href;
+  expect(resolveAssetSource('/assets/my%20icon-abc.svg')).toBe(
+    url('/app/assets/my icon-abc.svg')
+  );
+  expect(resolveAssetSource('/my icon.svg')).toBe(url('/app/my icon.svg'));
+  expect(resolveAssetSource('/100%.svg')).toBe(url('/app/100%.svg'));
 });

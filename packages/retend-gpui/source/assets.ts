@@ -21,9 +21,24 @@ export function setAssetBase(
   sourceRoot = root;
 }
 
-/** Finds the file that a root-relative source names, if there is an asset base. */
-function assetPath(source: string): string | null {
+/**
+ * The path that a root-relative URL names. Vite encodes the URLs of imported
+ * assets and, in development, adds a query once a file has changed.
+ */
+function decodeAssetUrl(url: string): string {
+  const [encoded] = url.split('?', 1);
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    // Not encoded: a public path that contains a `%`.
+    return encoded;
+  }
+}
+
+/** Finds the file that a root-relative URL names, if there is an asset base. */
+function assetPath(url: string): string | null {
   if (!assetBase) return null;
+  const source = decodeAssetUrl(url);
   const file = path.join(assetBase, source);
   if (!sourceRoot || fs.existsSync(file)) return file;
   // In development, an imported asset is a URL below the Vite root, or an
