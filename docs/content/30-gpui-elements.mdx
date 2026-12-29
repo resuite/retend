@@ -31,6 +31,7 @@ Every element accepts these props:
 | `ref`            | A Cell or callback that receives the element. See [Refs and Imperative Methods](#refs-and-imperative-methods).                                                                       |
 | `onClick`…       | Event handlers. See [GPUI Events](/docs/gpui-events).                                                                                                                                |
 | `capturePointer` | After a press with the main mouse button, sends every `mousemove` and the `mouseup` to the element until the release, wherever the pointer goes. Useful for sliders and other drags. |
+| `occlude`        | Keeps presses, hover, and wheel scrolling on the element from reaching what is behind it or its parents. It is on by default on `<anchored>` and off on every other element.         |
 | `role`, `aria…`  | What screen readers are told about the element. See [Accessibility](#accessibility).                                                                                                 |
 
 Any prop can be a Cell, so values can change reactively.
@@ -216,7 +217,6 @@ An `anchored` element is a floating layer. It is the primitive behind menus, too
 | `snapMargin` | The distance to keep from the window edge when the layer is moved back inside. 8 by default.                        |
 | `deferred`   | Paints the layer above normal content. On by default.                                                               |
 | `priority`   | Ordering between deferred layers.                                                                                   |
-| `occlude`    | Whether the layer blocks pointer input to what is behind it. On by default.                                         |
 
 ```tsx
 function Menu() {

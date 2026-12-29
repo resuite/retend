@@ -77,28 +77,30 @@ The whole `style` object can also be a Cell. Each new style value replaces the p
 | `width`, `height`, `minWidth`, `minHeight`, `maxWidth`, `maxHeight`     | dimension              |
 | `padding`, `paddingTop`, `paddingRight`, `paddingBottom`, `paddingLeft` | number                 |
 | `paddingInline`, `paddingBlock`                                         | number                 |
-| `margin`, `marginTop`, `marginRight`, `marginBottom`, `marginLeft`      | number                 |
-| `marginInline`, `marginBlock`                                           | number                 |
+| `margin`, `marginTop`, `marginRight`, `marginBottom`, `marginLeft`      | dimension              |
+| `marginInline`, `marginBlock`                                           | dimension              |
 | `position`                                                              | `relative`, `absolute` |
 | `top`, `right`, `bottom`, `left`                                        | dimension              |
 
 ### Appearance
 
-| Property                                                                                           | Values |
-| -------------------------------------------------------------------------------------------------- | ------ |
-| `backgroundColor`                                                                                  | color  |
-| `backgroundImage`                                                                                  | string |
-| `color`                                                                                            | color  |
-| `opacity`                                                                                          | number |
-| `borderWidth`                                                                                      | number |
-| `borderColor`                                                                                      | color  |
-| `borderTopWidth`, `borderRightWidth`, `borderBottomWidth`, `borderLeftWidth`                       | number |
-| `borderRadius`                                                                                     | number |
-| `borderTopLeftRadius`, `borderTopRightRadius`, `borderBottomRightRadius`, `borderBottomLeftRadius` | number |
-| `boxShadow`                                                                                        | string |
-| `outlineWidth`                                                                                     | number |
-| `outlineColor`                                                                                     | color  |
-| `outlineOffset`                                                                                    | number |
+| Property                                                                                           | Values            |
+| -------------------------------------------------------------------------------------------------- | ----------------- |
+| `backgroundColor`                                                                                  | color             |
+| `backgroundImage`                                                                                  | string            |
+| `maskImage`                                                                                        | string            |
+| `color`                                                                                            | color             |
+| `opacity`                                                                                          | number            |
+| `borderWidth`                                                                                      | number            |
+| `borderStyle`                                                                                      | `solid`, `dashed` |
+| `borderColor`                                                                                      | color             |
+| `borderTopWidth`, `borderRightWidth`, `borderBottomWidth`, `borderLeftWidth`                       | number            |
+| `borderRadius`                                                                                     | number            |
+| `borderTopLeftRadius`, `borderTopRightRadius`, `borderBottomRightRadius`, `borderBottomLeftRadius` | number            |
+| `boxShadow`                                                                                        | string            |
+| `outlineWidth`                                                                                     | number            |
+| `outlineColor`                                                                                     | color             |
+| `outlineOffset`                                                                                    | number            |
 
 `backgroundImage` takes a `linear-gradient()` with the same text as CSS, painted over `backgroundColor`. It accepts two to four colors, positions in `%`, and a direction written as an angle or as `to top`, `to right`, `to bottom`, or `to left`. `'none'` removes it.
 
@@ -109,6 +111,22 @@ The whole `style` object can also be a Cell. Each new style value replaces the p
   }}
 />
 ```
+
+`maskImage` takes the same `linear-gradient()` text as `backgroundImage`, and uses the gradient's alpha to fade the element and everything inside it as one picture, as CSS `mask-image` does. The mask covers the element's border box; nothing shows outside it. `<anchored>` layers and the element's own scrollbar are drawn outside the mask. `'none'` removes the mask. For example, a scroll container can fade its edges:
+
+```tsx
+<div
+  style={{
+    overflow: 'auto',
+    maskImage:
+      'linear-gradient(to bottom, transparent, black 10%, black 90%, transparent)',
+  }}
+>
+  ...
+</div>
+```
+
+`borderStyle` is `'solid'` (the default) or `'dashed'`. It applies to rounded corners and all four border sides.
 
 `boxShadow` takes the same text as `box-shadow` in CSS, including `inset` and several shadows separated by commas. The first shadow is on top. `'none'` removes the shadow, for example in a pseudo-state.
 
@@ -123,9 +141,9 @@ The whole `style` object can also be a Cell. Each new style value replaces the p
 </button>
 ```
 
-Lengths are in `px`, or `0`. Every shadow needs a color, written as a hex string or a named color. Shadows, gradients, and outlines change at once, because transitions do not apply to them.
+Lengths are in `px`, or `0`. Every shadow needs a color, written as a hex string or a named color. Shadows, gradients, masks, border styles, and outlines change at once, because transitions do not apply to them.
 
-If the text of `boxShadow` or `backgroundImage` cannot be used, the element gets no shadow or gradient, and a warning in the terminal shows the text.
+If the text of `boxShadow`, `backgroundImage`, or `maskImage` cannot be used, the element gets no shadow, gradient, or mask, and a warning in the terminal shows the text.
 
 The properties for one side or corner apply over `borderWidth` and `borderRadius`. Every side of a border has the same color.
 
@@ -133,16 +151,16 @@ An outline is a line around the element that takes no layout space. It is drawn 
 
 ### Text
 
-| Property             | Values                        |
-| -------------------- | ----------------------------- |
-| `fontSize`           | number                        |
-| `fontFamily`         | string                        |
-| `fontWeight`         | a number, `normal`, or `bold` |
-| `textAlign`          | `left`, `center`, `right`     |
-| `lineHeight`         | number, in pixels             |
-| `whiteSpace`         | `normal`, `nowrap`            |
-| `textOverflow`       | `clip`, `ellipsis`            |
-| `fontVariantNumeric` | `normal`, `tabular-nums`      |
+| Property             | Values                                              |
+| -------------------- | --------------------------------------------------- |
+| `fontSize`           | number                                              |
+| `fontFamily`         | string                                              |
+| `fontWeight`         | a number, `normal`, or `bold`                       |
+| `textAlign`          | `left`, `center`, `right`. No effect in `textarea`. |
+| `lineHeight`         | number, in pixels                                   |
+| `whiteSpace`         | `normal`, `nowrap`                                  |
+| `textOverflow`       | `clip`, `ellipsis`                                  |
+| `fontVariantNumeric` | `normal`, `tabular-nums`                            |
 
 `textOverflow: 'ellipsis'` ends text that does not fit with `…`, and needs `overflow: 'hidden'`, as in CSS.
 

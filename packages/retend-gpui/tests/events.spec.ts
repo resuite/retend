@@ -486,7 +486,14 @@ describe('Retend GPUI event dispatch', () => {
       const files = ['/tmp/a.txt'];
       const event = createNativeEvent({ ...base, eventId, files });
       expect(event).toBeInstanceOf(GpuiFileDragEvent);
-      expect(event).toMatchObject({ type, files, bubbles: false });
+      expect(event).toMatchObject({
+        type,
+        files,
+        bubbles: false,
+        cancelable: type !== 'dragleave',
+      });
+      event.preventDefault();
+      expect(event.defaultPrevented).toBe(type !== 'dragleave');
     }
   });
 

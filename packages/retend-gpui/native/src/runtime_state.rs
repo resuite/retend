@@ -400,6 +400,11 @@ impl RuntimeStateRegistry {
             .clone()
     }
 
+    pub fn text_selection_focused(&self, window: &Window, cx: &App) -> bool {
+        let focus = self.0.borrow().text_selection_focus.clone();
+        focus.is_some_and(|focus| window.focused(cx).as_ref() == Some(&focus))
+    }
+
     pub fn text_selection(&self, id: NodeId) -> Option<PlainTextSelection> {
         self.0
             .borrow()
@@ -592,6 +597,7 @@ impl RuntimeStateRegistry {
             min_rows,
             max_rows,
             options,
+            text_align,
         } = config;
         let placeholder = text_control_value(kind, placeholder);
         let existing = self
@@ -629,6 +635,9 @@ impl RuntimeStateRegistry {
             options_changed,
         )) = existing
         {
+            if let TextControlEditor::Input(editor) = &editor {
+                editor.update(cx, |editor, cx| editor.set_text_align(text_align, cx));
+            }
             if options_changed {
                 match &editor {
                     TextControlEditor::Input(editor) => editor.update(cx, |editor, cx| {
@@ -707,6 +716,7 @@ impl RuntimeStateRegistry {
                     editor.set_editor_style(editor_style.clone());
                     set_options(&mut editor, options, cx);
                     editor.set_masked(options.masked, window, cx);
+                    editor.set_text_align(text_align, cx);
                     limit_length(&mut editor, runtime.clone(), id, cx);
                     editor
                 });
@@ -1850,6 +1860,7 @@ mod frame_tests {
                                 min_rows: Some(2),
                                 max_rows: Some(4),
                                 options: TextControlOptions::default(),
+                                text_align: Default::default(),
                             },
                             window,
                             cx,
@@ -1888,6 +1899,7 @@ mod frame_tests {
                                 min_rows: Some(3),
                                 max_rows: Some(5),
                                 options: TextControlOptions::default(),
+                                text_align: Default::default(),
                             },
                             window,
                             cx,

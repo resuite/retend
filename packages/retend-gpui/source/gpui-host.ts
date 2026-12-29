@@ -34,7 +34,6 @@ import { runtimeGpuiSystem } from './system.js';
 import {
   validateGpuiWindowOptions,
   validateGpuiMenuOptions,
-  validateGpuiOpenDialogOptions,
   type GpuiMenuOptions,
   type GpuiOpenDialogOptions,
   type GpuiWindowOptions,
@@ -160,16 +159,8 @@ export class GpuiHost extends EventTarget {
   async showOpenDialog(
     options: GpuiOpenDialogOptions = {}
   ): Promise<string[] | null> {
-    validateGpuiOpenDialogOptions(options);
-    const { files, directories = false, multiple = false } = options;
-    return this.#query((binding) =>
-      binding.showOpenDialog(
-        files ?? !directories,
-        directories,
-        multiple,
-        options.buttonLabel
-      )
-    );
+    const { multiple = false } = options;
+    return this.#query((binding) => binding.showOpenDialog(multiple));
   }
 
   /** @internal Reports a recoverable application error to this window runtime. */

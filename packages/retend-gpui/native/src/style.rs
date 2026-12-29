@@ -127,6 +127,7 @@ macro_rules! native_style {
 
 native_style! {
     direct {
+        border_style: gpui::BorderStyle => BorderStyle(parse_border_style);
         flex_direction: FlexDirectionValue => FlexDirection(parse_flex_direction);
         flex_wrap: FlexWrapValue => FlexWrap(parse_flex_wrap);
         flex_grow: f32 => FlexGrow(parse_nonnegative_number);
@@ -152,13 +153,13 @@ native_style! {
         padding_right: f32 => PaddingRight(parse_nonnegative_number), pr(gpui::px);
         padding_bottom: f32 => PaddingBottom(parse_nonnegative_number), pb(gpui::px);
         padding_left: f32 => PaddingLeft(parse_nonnegative_number), pl(gpui::px);
-        margin: f32 => Margin(parse_number), m(gpui::px);
-        margin_inline: f32 => MarginInline(parse_number), mx(gpui::px);
-        margin_block: f32 => MarginBlock(parse_number), my(gpui::px);
-        margin_top: f32 => MarginTop(parse_number), mt(gpui::px);
-        margin_right: f32 => MarginRight(parse_number), mr(gpui::px);
-        margin_bottom: f32 => MarginBottom(parse_number), mb(gpui::px);
-        margin_left: f32 => MarginLeft(parse_number), ml(gpui::px);
+        margin: LengthValue => Margin(parse_length), m(to_gpui_length);
+        margin_inline: LengthValue => MarginInline(parse_length), mx(to_gpui_length);
+        margin_block: LengthValue => MarginBlock(parse_length), my(to_gpui_length);
+        margin_top: LengthValue => MarginTop(parse_length), mt(to_gpui_length);
+        margin_right: LengthValue => MarginRight(parse_length), mr(to_gpui_length);
+        margin_bottom: LengthValue => MarginBottom(parse_length), mb(to_gpui_length);
+        margin_left: LengthValue => MarginLeft(parse_length), ml(to_gpui_length);
         top: LengthValue => Top(parse_length), top(to_gpui_length);
         right: LengthValue => Right(parse_length), right(to_gpui_length);
         bottom: LengthValue => Bottom(parse_length), bottom(to_gpui_length);
@@ -191,6 +192,7 @@ native_style! {
     }
     custom {
         background_image: crate::gradient::LinearGradient => BackgroundImage(parse_background_image);
+        mask_image: crate::gradient::LinearGradient => MaskImage(parse_mask_image);
         scale: [f32; 2] => Scale(crate::transform::parse_scale);
         rotate: f32 => Rotate(crate::transform::parse_rotate);
         translate: crate::transform::Translation => Translate(crate::transform::parse_translate);
@@ -227,6 +229,15 @@ impl NativeStyle {
             if let Some(fill) = gradient.background(color.map(Into::into)) {
                 *background = Some(fill.into());
             }
+        }
+        if let Some(mask) = self
+            .mask_image
+            .as_ref()
+            .and_then(crate::gradient::LinearGradient::mask)
+        {
+            // A mask uses the gradient's own alpha; the element's background
+            // color does not show through its stops.
+            element.style().mask_image = Some(mask);
         }
         if let Some(value) = self.row_gap.or(self.gap) {
             element.style().gap.height = Some(gpui::px(value).into());
@@ -379,6 +390,12 @@ macro_rules! string_enum_parser {
     };
 }
 
+string_enum_parser!(
+    parse_border_style,
+    gpui::BorderStyle,
+    "solid" => gpui::BorderStyle::Solid,
+    "dashed" => gpui::BorderStyle::Dashed,
+);
 string_enum_parser!(
     parse_display,
     DisplayValue,
@@ -727,6 +744,10 @@ fn parse_background_image(value: &PropertyValue) -> Option<crate::gradient::Line
     )
 }
 
+fn parse_mask_image(value: &PropertyValue) -> Option<crate::gradient::LinearGradient> {
+    parse_or_warn("maskImage", value, crate::gradient::parse_background_image)
+}
+
 /// Parses text, and reports text that cannot be used, which otherwise just shows
 /// nothing. Styles resolve again on every state change, so each text is reported once.
 fn parse_or_warn<T>(
@@ -983,6 +1004,50 @@ mod tests {
     }
 
     #[test]
+    fn mask_image_uses_the_gradient_alpha_and_none_clears_it() {
+        let mask = |image: &str| {
+            let mut style = NativeStyle::default();
+            style.set_property(
+                PropertyId::BackgroundColor,
+                &PropertyValue::String("#0000ff".into()),
+            );
+            assert!(style.set_property(PropertyId::MaskImage, &PropertyValue::String(image.into())));
+            style.apply(gpui::div()).style().mask_image
+        };
+        let fade =
+            mask("linear-gradient(to bottom, transparent, black 10%, black 90%, transparent)");
+        let fade = fade.expect("mask gradient");
+        assert_eq!(fade.stops().len(), 4);
+        assert_eq!(fade.stops()[0].color.a, 0.0);
+        assert_eq!(fade.stops()[1].color.a, 1.0);
+        assert_eq!(fade.stops()[3].color.a, 0.0);
+        assert_eq!(mask("none"), None);
+
+        let mut style = NativeStyle::default();
+        assert!(style.set_property(
+            PropertyId::MaskImage,
+            &PropertyValue::String("linear-gradient(red)".into())
+        ));
+        assert_eq!(style.mask_image, None);
+        assert_eq!(style.apply(gpui::div()).style().mask_image, None);
+    }
+
+    #[test]
+    fn border_style_parses_solid_and_dashed() {
+        let style = |value: &str| {
+            let mut style = NativeStyle::default();
+            assert!(style.set_property(
+                PropertyId::BorderStyle,
+                &PropertyValue::String(value.into())
+            ));
+            style.apply(gpui::div()).style().border_style
+        };
+        assert_eq!(style("solid"), Some(gpui::BorderStyle::Solid));
+        assert_eq!(style("dashed"), Some(gpui::BorderStyle::Dashed));
+        assert_eq!(style("dotted"), None);
+    }
+
+    #[test]
     fn outline_width_rejects_negative_values_but_offset_accepts_them() {
         let mut style = NativeStyle::default();
         for property in [PropertyId::OutlineWidth, PropertyId::OutlineOffset] {
@@ -1080,8 +1145,8 @@ mod tests {
         assert!(style.set_property(PropertyId::MarginBlock, &PropertyValue::Number(6.0)));
         assert_eq!(style.padding_inline, Some(12.0));
         assert_eq!(style.padding_block, Some(8.0));
-        assert_eq!(style.margin_inline, Some(-4.0));
-        assert_eq!(style.margin_block, Some(6.0));
+        assert_eq!(style.margin_inline, Some(LengthValue::Pixels(-4.0)));
+        assert_eq!(style.margin_block, Some(LengthValue::Pixels(6.0)));
     }
 
     #[test]

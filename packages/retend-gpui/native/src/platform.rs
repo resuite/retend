@@ -119,6 +119,7 @@ pub(crate) fn prepare_frame<T: 'static>(
     );
     let generation = runtime_state.begin_frame(tree, window_id);
     if !runtime_state.needs_preparation(tree, window_id) {
+        crate::focus_scope::focus_top_modal_if_needed(runtime_state, window, cx);
         return generation;
     }
     for (&id, node) in tree

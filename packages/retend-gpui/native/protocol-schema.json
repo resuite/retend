@@ -106,7 +106,7 @@
     "AnchoredSnapMargin": 68,
     "AnchoredDeferred": 69,
     "AnchoredPriority": 70,
-    "AnchoredOcclude": 71,
+    "Occlude": 71,
     "Disabled": 72,
     "Placeholder": 73,
     "PaddingInline": 74,
@@ -163,7 +163,9 @@
     "AriaValueNow": 125,
     "AriaValueMin": 126,
     "AriaValueMax": 127,
-    "AriaValueText": 128
+    "AriaValueText": 128,
+    "MaskImage": 129,
+    "BorderStyle": 130
   },
   "nativeEvents": {
     "Click": 1,

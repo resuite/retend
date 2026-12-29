@@ -120,13 +120,35 @@ pub(crate) fn sync_modals(
         let runtime = runtime.clone();
         // Tab order is known only once the layer has been painted.
         window.on_next_frame(move |window, cx| {
-            if top_modal(&runtime).as_ref() != Some(&handle) || handle.contains_focused(window, cx)
-            {
+            let focused = window.focused(cx);
+            let focused_inside = focused
+                .as_ref()
+                .is_some_and(|focused| focused != &handle && handle.contains(focused, window));
+            if top_modal(&runtime).as_ref() != Some(&handle) || focused_inside {
                 return;
             }
             // From nowhere, so that the first element in tab order gets it.
             window.blur(cx);
             move_focus(Some(handle), true, window, cx);
         });
+    }
+    focus_top_modal_if_needed(runtime, window, cx);
+}
+
+/// Gives the focus to the top modal layer when no node in the tree is focused.
+/// That includes focus on nothing in the tree, such as a text selection, which
+/// keeps its focus so it can still be copied.
+pub(crate) fn focus_top_modal_if_needed(
+    runtime: &RuntimeStateRegistry,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(handle) = top_modal(runtime) else {
+        return;
+    };
+    if runtime.focused_node(None, window, cx).is_none()
+        && !runtime.text_selection_focused(window, cx)
+    {
+        handle.focus(window, cx);
     }
 }

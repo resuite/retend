@@ -92,16 +92,8 @@ describe('Retend-owned native bridge', () => {
       .mockResolvedValue(null);
 
     await host.showOpenDialog();
-    await host.showOpenDialog({ directories: true, buttonLabel: 'Choose' });
-    await host.showOpenDialog({ files: true, directories: true });
-    expect(showOpenDialog.mock.calls).toEqual([
-      [true, false, false, undefined],
-      [false, true, false, 'Choose'],
-      [true, true, false, undefined],
-    ]);
-    await expect(host.showOpenDialog({ files: false })).rejects.toThrow(
-      'files or directories'
-    );
+    await host.showOpenDialog({ multiple: true });
+    expect(showOpenDialog.mock.calls).toEqual([[false], [true]]);
   });
 
   it('flushes synchronous mutations in one queued microtask', async () => {

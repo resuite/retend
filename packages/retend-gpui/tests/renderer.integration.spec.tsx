@@ -915,13 +915,15 @@ describe('Retend GPUI renderer on the Retend-owned native bridge', () => {
     expect(debugTree(renderer).poisoned).toBe(false);
   });
 
-  it('publishes backgroundImage and outline styles through the native protocol', () => {
+  it('publishes backgroundImage, maskImage, borderStyle and outline styles through the native protocol', () => {
     const renderer = createRenderer();
     const target = renderer.createContainer('button');
     const setStyle = vi.spyOn(renderer.host, 'setStyle');
     const setPseudoStyle = vi.spyOn(renderer.host, 'setPseudoStyle');
     renderer.setProperty(target, 'style', {
       backgroundImage: 'linear-gradient(#ff7a1a, #d94a00)',
+      maskImage: 'linear-gradient(to bottom, transparent, black)',
+      borderStyle: 'dashed',
       focusVisible: {
         outlineWidth: 2,
         outlineColor: 'black',
@@ -931,6 +933,8 @@ describe('Retend GPUI renderer on the Retend-owned native bridge', () => {
     renderer.flush();
     expect(setStyle).toHaveBeenLastCalledWith(target.id, [
       [PropertyId.BackgroundImage, 'linear-gradient(#ff7a1a, #d94a00)'],
+      [PropertyId.MaskImage, 'linear-gradient(to bottom, transparent, black)'],
+      [PropertyId.BorderStyle, 'dashed'],
     ]);
     expect(setPseudoStyle).toHaveBeenLastCalledWith(
       target.id,

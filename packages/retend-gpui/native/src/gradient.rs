@@ -1,4 +1,4 @@
-//! CSS `linear-gradient()` text for `backgroundImage`.
+//! CSS `linear-gradient()` text for `backgroundImage` and `maskImage`.
 
 use gpui::{linear_color_stop, linear_gradient_stops, Background, Rgba};
 
@@ -7,7 +7,7 @@ use crate::style::parse_color_text;
 /// The most colors GPUI draws in one gradient.
 const MAX_STOPS: usize = 4;
 
-/// A parsed `backgroundImage`. Without stops it is `none`.
+/// A parsed `backgroundImage` or `maskImage`. Without stops it is `none`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LinearGradient {
     /// Clockwise degrees, where 0 points up.
@@ -102,6 +102,11 @@ fn place_stops(stops: &[(u32, Option<f32>)]) -> Vec<(u32, f32)> {
 }
 
 impl LinearGradient {
+    /// The gradient as a mask, or `None` for `none`.
+    pub(crate) fn mask(&self) -> Option<gpui::LinearGradient> {
+        self.background(None)?.as_linear_gradient()
+    }
+
     /// The fill to paint, or `None` for `none`. `color` is the element's background
     /// color, which shows through see-through stops.
     pub(crate) fn background(&self, color: Option<Rgba>) -> Option<Background> {

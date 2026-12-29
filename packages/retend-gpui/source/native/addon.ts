@@ -187,12 +187,7 @@ export interface NativeRendererBinding {
     y: number,
     items: readonly (NativeMenuActionItem | NativeMenuSeparatorItem)[]
   ): Promise<string | null>;
-  showOpenDialog(
-    files: boolean,
-    directories: boolean,
-    multiple: boolean,
-    buttonLabel?: string
-  ): Promise<string[] | null>;
+  showOpenDialog(multiple: boolean): Promise<string[] | null>;
   close(): void;
   isNodePresented(id: number): boolean;
   debugTreeJson(): string;

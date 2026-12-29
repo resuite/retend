@@ -79,26 +79,14 @@ import {
   getRangeNodes,
   writeRange,
 } from './tree/operations.js';
-const STYLE_PROPERTY_RANGE = [PropertyId.Display, PropertyId.Overflow] as const;
-const LOGICAL_SPACING_RANGE = [
-  PropertyId.PaddingInline,
-  PropertyId.MarginBlock,
-] as const;
-const TRANSITION_PROPERTY_RANGE = [
-  PropertyId.TransitionProperty,
-  PropertyId.TransitionTimingFunction,
-] as const;
-const TRANSFORM_PROPERTY_RANGE = [
-  PropertyId.Scale,
-  PropertyId.TransformOrigin,
-] as const;
-const POINTER_PROPERTY_RANGE = [
-  PropertyId.Cursor,
-  PropertyId.PointerEvents,
-] as const;
-const LATER_STYLE_PROPERTY_RANGE = [
-  PropertyId.UserSelect,
-  PropertyId.ScrollbarWidth,
+const STYLE_PROPERTY_RANGES = [
+  [PropertyId.Display, PropertyId.Overflow],
+  [PropertyId.PaddingInline, PropertyId.MarginBlock],
+  [PropertyId.TransitionProperty, PropertyId.TransitionTimingFunction],
+  [PropertyId.Scale, PropertyId.TransformOrigin],
+  [PropertyId.Cursor, PropertyId.PointerEvents],
+  [PropertyId.UserSelect, PropertyId.ScrollbarWidth],
+  [PropertyId.MaskImage, PropertyId.BorderStyle],
 ] as const;
 const ACCESSIBILITY_PROPERTY_RANGE = [
   PropertyId.Role,
@@ -139,7 +127,6 @@ const ANCHORED_PROPERTY_BY_KEY = {
   snapMargin: PropertyId.AnchoredSnapMargin,
   deferred: PropertyId.AnchoredDeferred,
   priority: PropertyId.AnchoredPriority,
-  occlude: PropertyId.AnchoredOcclude,
   modal: PropertyId.AnchoredModal,
 } as const;
 
@@ -150,6 +137,14 @@ function propertyIdInRange(
   const name = property[0]?.toUpperCase() + property.slice(1);
   const id = (PropertyId as Record<string, PropertyIdValue | undefined>)[name];
   return id !== undefined && id >= minimum && id <= maximum ? id : undefined;
+}
+
+function stylePropertyId(property: string): PropertyIdValue | undefined {
+  for (const range of STYLE_PROPERTY_RANGES) {
+    const id = propertyIdInRange(property, range);
+    if (id !== undefined) return id;
+  }
+  return undefined;
 }
 
 function protocolStyleValue(
@@ -1075,6 +1070,7 @@ export class RetendGpuiRenderer implements Renderer<GpuiRenderingTypes> {
     let property: PropertyIdValue | undefined;
     if (key === 'tabIndex') property = PropertyId.TabIndex;
     else if (key === 'capturePointer') property = PropertyId.CapturePointer;
+    else if (key === 'occlude') property = PropertyId.Occlude;
     else if (key === 'role' || key.startsWith('aria'))
       property = propertyIdInRange(key, ACCESSIBILITY_PROPERTY_RANGE);
     else if (node.tagName === 'img')
@@ -1266,13 +1262,7 @@ export class RetendGpuiRenderer implements Renderer<GpuiRenderingTypes> {
     for (const [property, value] of Object.entries(source)) {
       if (value === undefined || (!state && property in PSEUDO_STATES))
         continue;
-      const id =
-        propertyIdInRange(property, STYLE_PROPERTY_RANGE) ??
-        propertyIdInRange(property, LOGICAL_SPACING_RANGE) ??
-        propertyIdInRange(property, TRANSFORM_PROPERTY_RANGE) ??
-        propertyIdInRange(property, TRANSITION_PROPERTY_RANGE) ??
-        propertyIdInRange(property, POINTER_PROPERTY_RANGE) ??
-        propertyIdInRange(property, LATER_STYLE_PROPERTY_RANGE);
+      const id = stylePropertyId(property);
       if (id === undefined) {
         throw new Error(`Unsupported Retend GPUI style property: ${property}.`);
       }

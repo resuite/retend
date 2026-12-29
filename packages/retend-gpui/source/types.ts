@@ -281,13 +281,13 @@ export interface GpuiStyleDeclarations {
   paddingInline?: number;
   paddingBlock?: number;
 
-  margin?: number;
-  marginTop?: number;
-  marginRight?: number;
-  marginBottom?: number;
-  marginLeft?: number;
-  marginInline?: number;
-  marginBlock?: number;
+  margin?: DimensionValue;
+  marginTop?: DimensionValue;
+  marginRight?: DimensionValue;
+  marginBottom?: DimensionValue;
+  marginLeft?: DimensionValue;
+  marginInline?: DimensionValue;
+  marginBlock?: DimensionValue;
 
   position?: 'relative' | 'absolute';
   top?: DimensionValue;
@@ -302,6 +302,12 @@ export interface GpuiStyleDeclarations {
    * four {@link GpuiColor}s, positions in `%`, and an angle or `to` a side.
    */
   backgroundImage?: 'none' | `linear-gradient(${string})`;
+  /**
+   * CSS `mask-image` linear gradient. Everything in the element is painted as
+   * one picture, then faded by the gradient's alpha. Geometry is the element's
+   * border box and nothing shows outside it. `'none'` removes the mask.
+   */
+  maskImage?: 'none' | `linear-gradient(${string})`;
   color?: GpuiColor;
   opacity?: number;
 
@@ -323,6 +329,8 @@ export interface GpuiStyleDeclarations {
   transformOrigin?: GpuiTransformOrigin;
 
   borderWidth?: number;
+  /** Border line style. Defaults to `'solid'`. */
+  borderStyle?: 'solid' | 'dashed';
   /** One side's width, over `borderWidth`. Every side has the same color. */
   borderTopWidth?: number;
   borderRightWidth?: number;
@@ -350,6 +358,7 @@ export interface GpuiStyleDeclarations {
   fontSize?: number;
   fontFamily?: string;
   fontWeight?: number | 'normal' | 'bold';
+  /** Has no effect on the text in a `textarea`. */
   textAlign?: 'left' | 'center' | 'right';
   lineHeight?: number;
   /** `ellipsis` ends text that does not fit with `…`. Needs `overflow: 'hidden'`. */
@@ -628,8 +637,6 @@ export interface GpuiAnchoredCustomProps {
   deferred?: boolean;
   /** Deferred-layer ordering priority. */
   priority?: number;
-  /** Whether the floating surface blocks hit testing behind it. */
-  occlude?: boolean;
 }
 
 export interface GpuiSelection {

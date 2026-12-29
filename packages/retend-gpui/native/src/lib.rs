@@ -468,19 +468,12 @@ impl NativeRendererBinding {
     }
 
     #[napi]
-    pub fn show_open_dialog<'env>(
-        &self,
-        env: &'env Env,
-        files: bool,
-        directories: bool,
-        multiple: bool,
-        button_label: Option<String>,
-    ) -> Result<Object<'env>> {
+    pub fn show_open_dialog<'env>(&self, env: &'env Env, multiple: bool) -> Result<Object<'env>> {
         let options = gpui::PathPromptOptions {
-            files,
-            directories,
+            files: true,
+            directories: false,
             multiple,
-            prompt: button_label.map(Into::into),
+            prompt: None,
         };
         self.query(env, |responder| {
             self.dispatch(WindowOperation::ShowOpenDialog(options, responder))

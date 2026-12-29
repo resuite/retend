@@ -32,6 +32,9 @@ function jsxTypingProbe() {
         boxShadow: '0 1px 2px #0000000d',
         focused: { borderColor: '#000000', boxShadow: 'none' },
         backgroundImage: 'linear-gradient(#ff7a1a, #f05a00 52%, #d94a00)',
+        maskImage:
+          'linear-gradient(to bottom, transparent, black 10%, black 90%, transparent)',
+        borderStyle: 'dashed',
         focusVisible: {
           outlineWidth: 2,
           outlineColor: '#0b0b0b',

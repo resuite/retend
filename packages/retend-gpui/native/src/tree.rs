@@ -44,6 +44,7 @@ pub struct TextControlConfig<'a> {
     pub min_rows: Option<u32>,
     pub max_rows: Option<u32>,
     pub options: TextControlOptions,
+    pub text_align: gpui::TextAlign,
 }
 
 impl TextControlConfig<'_> {
@@ -57,6 +58,7 @@ impl TextControlConfig<'_> {
             min_rows: self.min_rows,
             max_rows: self.max_rows,
             options: self.options,
+            text_align: self.text_align,
         }
     }
 }
@@ -225,7 +227,6 @@ pub struct AnchoredConfig {
     pub snap_margin: f32,
     pub deferred: bool,
     pub priority: usize,
-    pub occlude: bool,
     /// Element this layer is placed next to, instead of its own slot.
     pub anchor: Option<NodeId>,
     /// Keeps keyboard focus inside while this layer is on screen.
@@ -244,7 +245,6 @@ impl Default for AnchoredConfig {
             snap_margin: 8.0,
             deferred: true,
             priority: 1,
-            occlude: true,
             anchor: None,
             modal: false,
         }
@@ -392,16 +392,6 @@ impl AnchoredConfig {
                 };
                 value
             }),
-            PropertyId::AnchoredOcclude => assign!(occlude, {
-                let PropertyValue::Boolean(value) = value else {
-                    return invalid(
-                        index,
-                        "INVALID_PROPERTY_VALUE",
-                        "anchored occlude must be a boolean.",
-                    );
-                };
-                value
-            }),
             PropertyId::AnchoredModal => {
                 self.modal = boolean(index, value, "anchored modal")?;
             }
@@ -527,11 +517,14 @@ pub struct NativeNode {
     pub disabled: bool,
     /// Keeps receiving mouse moves and the release after a press on it.
     pub capture_pointer: bool,
+    /// Keeps presses from reaching what is painted behind this node.
+    pub occlude: bool,
     pub(crate) accessibility: Accessibility,
 }
 
 impl NativeNode {
     fn new(window_id: WindowId, data: NodeData) -> Self {
+        let occlude = matches!(data, NodeData::Anchored(_));
         Self {
             window_id,
             data,
@@ -552,6 +545,7 @@ impl NativeNode {
             tab_index: None,
             disabled: false,
             capture_pointer: false,
+            occlude,
             accessibility: Accessibility::default(),
         }
     }
@@ -601,6 +595,11 @@ impl NativeNode {
                     disabled: self.disabled,
                     ..*options
                 },
+                text_align: self
+                    .style
+                    .as_ref()
+                    .and_then(|style| style.text_align)
+                    .unwrap_or_default(),
             }),
             _ => None,
         }
@@ -1493,6 +1492,7 @@ impl NativeTree {
                     tab_index,
                     disabled,
                     capture_pointer,
+                    occlude,
                     accessibility,
                     ..
                 } = self.node_mut(window_id, index, id)?;
@@ -1502,6 +1502,14 @@ impl NativeTree {
                     }
                     (PropertyId::CapturePointer, _) => {
                         *capture_pointer = boolean(index, value, "capturePointer")?;
+                        Ok(())
+                    }
+                    (PropertyId::Occlude, data) => {
+                        *occlude = if value == PropertyValue::Null {
+                            matches!(data, NodeData::Anchored(_))
+                        } else {
+                            boolean(index, value, "occlude")?
+                        };
                         Ok(())
                     }
                     (PropertyId::ReadOnly, NodeData::TextControl { options, .. }) => {
@@ -2940,6 +2948,42 @@ mod tests {
     }
 
     #[test]
+    fn occlude_resets_to_the_kind_default() {
+        let (mut tree, window, _) = setup();
+        let set = |id, value| Command::SetProperty {
+            id,
+            property: PropertyId::Occlude,
+            value,
+        };
+        tree.apply_commands(
+            window,
+            vec![
+                Command::CreateNode {
+                    id: 2,
+                    kind: ElementKind::Container,
+                },
+                Command::CreateNode {
+                    id: 3,
+                    kind: ElementKind::Anchored,
+                },
+                set(2, PropertyValue::Boolean(true)),
+                set(3, PropertyValue::Boolean(false)),
+            ],
+        )
+        .unwrap();
+        assert!(tree.nodes[&2].occlude);
+        assert!(!tree.nodes[&3].occlude);
+
+        tree.apply_commands(
+            window,
+            vec![set(2, PropertyValue::Null), set(3, PropertyValue::Null)],
+        )
+        .unwrap();
+        assert!(!tree.nodes[&2].occlude);
+        assert!(tree.nodes[&3].occlude);
+    }
+
+    #[test]
     fn anchored_properties_validate_and_reset_to_defaults() {
         fn anchored_tree() -> (NativeTree, WindowId) {
             let (mut tree, window, _) = setup();
@@ -3031,11 +3075,6 @@ mod tests {
                     property: PropertyId::AnchoredPriority,
                     value: PropertyValue::Number(4.0),
                 },
-                Command::SetProperty {
-                    id: 2,
-                    property: PropertyId::AnchoredOcclude,
-                    value: PropertyValue::Boolean(false),
-                },
             ],
         )
         .unwrap();
@@ -3054,7 +3093,6 @@ mod tests {
             PropertyId::AnchoredSnapMargin,
             PropertyId::AnchoredDeferred,
             PropertyId::AnchoredPriority,
-            PropertyId::AnchoredOcclude,
         ] {
             tree.apply_commands(
                 window,

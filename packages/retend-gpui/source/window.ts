@@ -88,14 +88,8 @@ export interface GpuiMenuOptions<
 
 /** What the user can pick in the operating system's file dialog. */
 export interface GpuiOpenDialogOptions {
-  /** Whether files can be picked. Defaults to `true`, unless `directories` is set. */
-  files?: boolean;
-  /** Whether folders can be picked. Defaults to `false`. */
-  directories?: boolean;
-  /** Whether more than one item can be picked. Defaults to `false`. */
+  /** Whether more than one file can be picked. Defaults to `false`. */
   multiple?: boolean;
-  /** Text of the button that confirms the choice. */
-  buttonLabel?: string;
 }
 
 export type GpuiMenuActionId<Items extends readonly GpuiMenuItem[]> = Extract<
@@ -131,14 +125,6 @@ export function validateGpuiMenuOptions(options: GpuiMenuOptions): void {
   }
   if (ids.size === 0) {
     throw new TypeError('A menu must contain at least one actionable item.');
-  }
-}
-
-export function validateGpuiOpenDialogOptions(
-  options: GpuiOpenDialogOptions
-): void {
-  if (options.files === false && !options.directories) {
-    throw new TypeError('A file dialog must allow files or directories.');
   }
 }
 

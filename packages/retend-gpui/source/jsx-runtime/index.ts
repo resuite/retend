@@ -41,6 +41,10 @@ export type ReactiveValue<Value> =
   | Value
   | Cell<Value>
   | AsyncDerivedCell<Value>;
+/** An event listener. A Cell can hold `undefined` while there is nothing to listen for. */
+export type ReactiveHandler<EventType extends Event> = ReactiveValue<
+  ((event: EventType) => void) | undefined
+>;
 export type ReactiveProps<Props> = {
   [Key in keyof Props]?: ReactiveValue<Props[Key]>;
 };
@@ -67,8 +71,8 @@ type GpuiEventModifierHandlers<Events extends object> = {
 };
 
 interface GpuiInputNativeEvents {
-  onInput?: ReactiveValue<(event: GpuiInputEvent) => void>;
-  onChange?: ReactiveValue<(event: GpuiInputEvent) => void>;
+  onInput?: ReactiveHandler<GpuiInputEvent>;
+  onChange?: ReactiveHandler<GpuiInputEvent>;
 }
 
 type GpuiInputNativeEventModifiers =
@@ -76,16 +80,16 @@ type GpuiInputNativeEventModifiers =
 
 /** Native media/resource events. */
 interface GpuiImageNativeEvents {
-  onLoad?: ReactiveValue<(event: GpuiResourceEvent) => void>;
-  onError?: ReactiveValue<(event: GpuiResourceEvent) => void>;
+  onLoad?: ReactiveHandler<GpuiResourceEvent>;
+  onError?: ReactiveHandler<GpuiResourceEvent>;
 }
 
 type GpuiImageNativeEventModifiers =
   GpuiEventModifierHandlers<GpuiImageNativeEvents>;
 
 interface GpuiAudioNativeEvents {
-  onEnded?: ReactiveValue<(event: GpuiResourceEvent) => void>;
-  onError?: ReactiveValue<(event: GpuiResourceEvent) => void>;
+  onEnded?: ReactiveHandler<GpuiResourceEvent>;
+  onError?: ReactiveHandler<GpuiResourceEvent>;
 }
 type GpuiAudioNativeEventModifiers =
   GpuiEventModifierHandlers<GpuiAudioNativeEvents>;
@@ -103,29 +107,29 @@ export type ReactiveGpuiTextareaCustomProps =
 declare module 'retend/jsx-runtime' {
   namespace JSX {
     interface GpuiNativeEvents {
-      onClick?: ReactiveValue<(event: GpuiMouseEvent) => void>;
-      onDblClick?: ReactiveValue<(event: GpuiMouseEvent) => void>;
-      onMouseDown?: ReactiveValue<(event: GpuiMouseEvent) => void>;
-      onMouseUp?: ReactiveValue<(event: GpuiMouseEvent) => void>;
-      onMouseEnter?: ReactiveValue<(event: GpuiMouseEvent) => void>;
-      onMouseLeave?: ReactiveValue<(event: GpuiMouseEvent) => void>;
-      onMouseMove?: ReactiveValue<(event: GpuiMouseEvent) => void>;
-      onMouseDownOutside?: ReactiveValue<(event: GpuiMouseEvent) => void>;
-      onContextMenu?: ReactiveValue<(event: GpuiMouseEvent) => void>;
-      onKeyDown?: ReactiveValue<(event: GpuiKeyboardEvent) => void>;
-      onKeyUp?: ReactiveValue<(event: GpuiKeyboardEvent) => void>;
-      onFocus?: ReactiveValue<(event: GpuiFocusEvent) => void>;
-      onBlur?: ReactiveValue<(event: GpuiFocusEvent) => void>;
-      onScroll?: ReactiveValue<(event: GpuiScrollEvent) => void>;
-      onWheel?: ReactiveValue<(event: GpuiWheelEvent) => void>;
-      onResize?: ReactiveValue<(event: GpuiElementResizeEvent) => void>;
-      onDragEnter?: ReactiveValue<(event: GpuiFileDragEvent) => void>;
-      onDragLeave?: ReactiveValue<(event: GpuiFileDragEvent) => void>;
-      onDrop?: ReactiveValue<(event: GpuiFileDragEvent) => void>;
-      onTransitionRun?: ReactiveValue<(event: GpuiTransitionEvent) => void>;
-      onTransitionStart?: ReactiveValue<(event: GpuiTransitionEvent) => void>;
-      onTransitionEnd?: ReactiveValue<(event: GpuiTransitionEvent) => void>;
-      onTransitionCancel?: ReactiveValue<(event: GpuiTransitionEvent) => void>;
+      onClick?: ReactiveHandler<GpuiMouseEvent>;
+      onDblClick?: ReactiveHandler<GpuiMouseEvent>;
+      onMouseDown?: ReactiveHandler<GpuiMouseEvent>;
+      onMouseUp?: ReactiveHandler<GpuiMouseEvent>;
+      onMouseEnter?: ReactiveHandler<GpuiMouseEvent>;
+      onMouseLeave?: ReactiveHandler<GpuiMouseEvent>;
+      onMouseMove?: ReactiveHandler<GpuiMouseEvent>;
+      onMouseDownOutside?: ReactiveHandler<GpuiMouseEvent>;
+      onContextMenu?: ReactiveHandler<GpuiMouseEvent>;
+      onKeyDown?: ReactiveHandler<GpuiKeyboardEvent>;
+      onKeyUp?: ReactiveHandler<GpuiKeyboardEvent>;
+      onFocus?: ReactiveHandler<GpuiFocusEvent>;
+      onBlur?: ReactiveHandler<GpuiFocusEvent>;
+      onScroll?: ReactiveHandler<GpuiScrollEvent>;
+      onWheel?: ReactiveHandler<GpuiWheelEvent>;
+      onResize?: ReactiveHandler<GpuiElementResizeEvent>;
+      onDragEnter?: ReactiveHandler<GpuiFileDragEvent>;
+      onDragLeave?: ReactiveHandler<GpuiFileDragEvent>;
+      onDrop?: ReactiveHandler<GpuiFileDragEvent>;
+      onTransitionRun?: ReactiveHandler<GpuiTransitionEvent>;
+      onTransitionStart?: ReactiveHandler<GpuiTransitionEvent>;
+      onTransitionEnd?: ReactiveHandler<GpuiTransitionEvent>;
+      onTransitionCancel?: ReactiveHandler<GpuiTransitionEvent>;
     }
 
     type GpuiNativeEventModifiers = GpuiEventModifierHandlers<GpuiNativeEvents>;
@@ -155,6 +159,12 @@ declare module 'retend/jsx-runtime' {
        * `mouseup` until the release, wherever the pointer goes.
        */
       capturePointer?: ReactiveValue<boolean>;
+      /**
+       * Keeps presses, hover, and wheel scrolling on this element from
+       * reaching what is behind it or its parents. True by default on
+       * `<anchored>`, false on every other element.
+       */
+      occlude?: ReactiveValue<boolean>;
     }
 
     interface GpuiLeafProps<Element>

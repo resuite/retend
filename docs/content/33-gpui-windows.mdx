@@ -196,14 +196,9 @@ const paths = await window.showOpenDialog({ multiple: true });
 if (paths) importFiles(paths);
 ```
 
-| Option        | Description                                                                   |
-| ------------- | ----------------------------------------------------------------------------- |
-| `files`       | Whether files can be picked. Defaults to `true`, unless `directories` is set. |
-| `directories` | Whether folders can be picked. Defaults to `false`.                           |
-| `multiple`    | Whether more than one item can be picked. Defaults to `false`.                |
-| `buttonLabel` | Text of the button that confirms the choice.                                  |
-
-A dialog for both files and folders works on macOS only. Windows and Linux pick one or the other.
+| Option     | Description                                                    |
+| ---------- | -------------------------------------------------------------- |
+| `multiple` | Whether more than one file can be picked. Defaults to `false`. |
 
 ## Window Options
 

@@ -2349,7 +2349,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre"
 version = "0.3.4"
-source = "git+https://github.com/resuite/gpui-pre?rev=84f9c5eec6c19dcd94842e2941926518a06f4fd1#84f9c5eec6c19dcd94842e2941926518a06f4fd1"
+source = "git+https://github.com/resuite/gpui-pre?rev=6ff58cc3d41c60561c31308d1ccab76bc999be70#6ff58cc3d41c60561c31308d1ccab76bc999be70"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2422,7 +2422,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-apple"
 version = "0.3.4"
-source = "git+https://github.com/resuite/gpui-pre?rev=84f9c5eec6c19dcd94842e2941926518a06f4fd1#84f9c5eec6c19dcd94842e2941926518a06f4fd1"
+source = "git+https://github.com/resuite/gpui-pre?rev=6ff58cc3d41c60561c31308d1ccab76bc999be70#6ff58cc3d41c60561c31308d1ccab76bc999be70"
 dependencies = [
  "anyhow",
  "block",
@@ -2547,7 +2547,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-macos"
 version = "0.3.4"
-source = "git+https://github.com/resuite/gpui-pre?rev=84f9c5eec6c19dcd94842e2941926518a06f4fd1#84f9c5eec6c19dcd94842e2941926518a06f4fd1"
+source = "git+https://github.com/resuite/gpui-pre?rev=6ff58cc3d41c60561c31308d1ccab76bc999be70#6ff58cc3d41c60561c31308d1ccab76bc999be70"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -2811,7 +2811,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-wgpu"
 version = "0.3.4"
-source = "git+https://github.com/resuite/gpui-pre?rev=84f9c5eec6c19dcd94842e2941926518a06f4fd1#84f9c5eec6c19dcd94842e2941926518a06f4fd1"
+source = "git+https://github.com/resuite/gpui-pre?rev=6ff58cc3d41c60561c31308d1ccab76bc999be70#6ff58cc3d41c60561c31308d1ccab76bc999be70"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2837,7 +2837,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-windows"
 version = "0.3.4"
-source = "git+https://github.com/resuite/gpui-pre?rev=84f9c5eec6c19dcd94842e2941926518a06f4fd1#84f9c5eec6c19dcd94842e2941926518a06f4fd1"
+source = "git+https://github.com/resuite/gpui-pre?rev=6ff58cc3d41c60561c31308d1ccab76bc999be70#6ff58cc3d41c60561c31308d1ccab76bc999be70"
 dependencies = [
  "accesskit",
  "accesskit_windows",

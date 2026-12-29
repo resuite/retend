@@ -191,7 +191,11 @@ export class GpuiFileDragEvent extends GpuiEvent {
     type: 'dragenter' | 'dragleave' | 'drop',
     payload: NativeFileDragEventPayload
   ) {
-    super(type, { bubbles: false, cancelable: false }, payload.timeStamp);
+    super(
+      type,
+      { bubbles: false, cancelable: type !== 'dragleave' },
+      payload.timeStamp
+    );
     this.files = payload.files;
   }
 }

@@ -659,67 +659,49 @@ enum ObserverPhase {
     Paint,
 }
 
-enum PaintCallback {
-    Finish {
-        runtime: RuntimeStateRegistry,
-        window_id: WindowId,
-        generation: u64,
-    },
-    Bounds {
-        runtime: RuntimeStateRegistry,
-        generation: u64,
-        id: NodeId,
-        content_scroll_handle: Option<gpui::ScrollHandle>,
-        painted_content: Option<Rc<Cell<Option<Point<Pixels>>>>>,
-        is_anchor: bool,
-        /// `pointer-events: none` gives it an empty clip that is not what shows.
-        ignores_pointer: bool,
-    },
+struct PaintCallback {
+    runtime: RuntimeStateRegistry,
+    generation: u64,
+    id: NodeId,
+    content_scroll_handle: Option<gpui::ScrollHandle>,
+    painted_content: Option<Rc<Cell<Option<Point<Pixels>>>>>,
+    is_anchor: bool,
+    /// `pointer-events: none` gives it an empty clip that is not what shows.
+    ignores_pointer: bool,
 }
 
 impl PaintCallback {
     fn painted(self, bounds: Bounds<Pixels>, window: &mut Window) {
-        match self {
-            Self::Finish {
-                runtime,
-                generation,
-                ..
-            } => {
-                // GPUI suppresses refresh mid-draw, so defer remaining layout work.
-                if runtime.finish_frame(generation) {
-                    window.on_next_frame(move |window, _| {
-                        window.refresh();
-                        if runtime.finish_frame(generation) {
-                            window.refresh();
-                        }
-                    });
-                }
+        let bottom_right = if let Some(handle) = &self.content_scroll_handle {
+            (0..handle.children_count())
+                .filter_map(|index| handle.bounds_for_item(index))
+                .map(|bounds| bounds.bottom_right())
+                .reduce(|a, b| a.max(&b))
+        } else {
+            self.painted_content
+                .as_ref()
+                .and_then(|content| content.get())
+        };
+        self.runtime.record_geometry(
+            self.generation,
+            self.id,
+            bounds,
+            window_transform(window),
+            bottom_right.map(|bottom_right| bottom_right - bounds.origin),
+        );
+    }
+}
+
+/// Reports what the painted frame changed, now that every node has its place.
+fn finish_frame(runtime: RuntimeStateRegistry, generation: u64, window: &mut Window) {
+    // GPUI suppresses refresh mid-draw, so defer remaining layout work.
+    if runtime.finish_frame(generation) {
+        window.on_next_frame(move |window, _| {
+            window.refresh();
+            if runtime.finish_frame(generation) {
+                window.refresh();
             }
-            Self::Bounds {
-                runtime,
-                generation,
-                id,
-                content_scroll_handle,
-                painted_content,
-                ..
-            } => {
-                let bottom_right = if let Some(handle) = &content_scroll_handle {
-                    (0..handle.children_count())
-                        .filter_map(|index| handle.bounds_for_item(index))
-                        .map(|bounds| bounds.bottom_right())
-                        .reduce(|a, b| a.max(&b))
-                } else {
-                    painted_content.as_ref().and_then(|content| content.get())
-                };
-                runtime.record_geometry(
-                    generation,
-                    id,
-                    bounds,
-                    window_transform(window),
-                    bottom_right.map(|bottom_right| bottom_right - bounds.origin),
-                );
-            }
-        }
+        });
     }
 }
 
@@ -795,7 +777,7 @@ impl Element for PaintObserver {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Some(PaintCallback::Bounds {
+        if let Some(PaintCallback {
             runtime,
             id,
             is_anchor: true,
@@ -816,23 +798,6 @@ impl Element for PaintObserver {
         if matches!(self.phase, ObserverPhase::Prepaint) {
             self.observe(bounds, window);
         }
-        if let Some(PaintCallback::Finish {
-            runtime, window_id, ..
-        }) = &self.callback
-        {
-            // Above every floating layer, so that these listeners run last.
-            let (runtime, window_id) = (runtime.clone(), *window_id);
-            let mut end = gpui::canvas(
-                |_, _, _| {},
-                move |_, _, window, _| {
-                    crate::file_drop::listen_for_end(window_id, &runtime, window);
-                    crate::pointer_capture::listen_for_end(&runtime, window);
-                },
-            )
-            .into_any_element();
-            end.layout_as_root(gpui::Size::default().map(Pixels::into), window, cx);
-            window.defer_draw(end, Point::default(), usize::MAX, None);
-        }
     }
 
     fn paint(
@@ -846,23 +811,99 @@ impl Element for PaintObserver {
         cx: &mut App,
     ) {
         self.inner.paint(window, cx);
-        if let Some(PaintCallback::Finish { runtime, .. }) = &self.callback {
-            // Register after the content: GPUI dispatches bubble-phase mouse
-            // listeners in reverse order, so selectable children may claim
-            // the same press after any previous selection has been cleared.
-            let runtime = runtime.clone();
-            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
-                if phase == DispatchPhase::Bubble
-                    && event.button == MouseButton::Left
-                    && runtime.clear_text_selection()
-                {
-                    window.refresh();
-                }
-            });
-        }
         if matches!(self.phase, ObserverPhase::Paint) {
             self.observe(bounds, window);
         }
+    }
+}
+
+/// Reports the end of a painted frame and registers end-of-frame listeners.
+struct FrameEnd {
+    inner: AnyElement,
+    runtime: RuntimeStateRegistry,
+    window_id: WindowId,
+    generation: u64,
+}
+
+impl IntoElement for FrameEnd {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for FrameEnd {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.inner.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.inner.prepaint(window, cx);
+        // Above every floating layer, so that these listeners run last.
+        let (runtime, window_id, generation) =
+            (self.runtime.clone(), self.window_id, self.generation);
+        let mut end = gpui::canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                crate::file_drop::listen_for_end(window_id, &runtime, window);
+                crate::pointer_capture::listen_for_end(&runtime, window);
+                finish_frame(runtime, generation, window);
+            },
+        )
+        .into_any_element();
+        end.layout_as_root(gpui::Size::default().map(Pixels::into), window, cx);
+        window.defer_draw(end, Point::default(), usize::MAX, None);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        _prepaint: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.inner.paint(window, cx);
+        // Register after the content: GPUI dispatches bubble-phase mouse
+        // listeners in reverse order, so selectable children may claim
+        // the same press after any previous selection has been cleared.
+        let runtime = self.runtime.clone();
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
+            if phase == DispatchPhase::Bubble
+                && event.button == MouseButton::Left
+                && runtime.clear_text_selection()
+            {
+                window.refresh();
+            }
+        });
     }
 }
 
@@ -1008,15 +1049,12 @@ pub fn build_with_runtime(
             focus: &selection_focus,
         },
     );
-    PaintObserver::new(
+    FrameEnd {
         inner,
-        PaintCallback::Finish {
-            runtime: runtime_state.clone(),
-            window_id,
-            generation,
-        },
-        ObserverPhase::Paint,
-    )
+        runtime: runtime_state.clone(),
+        window_id,
+        generation,
+    }
     .into_any_element()
 }
 
@@ -1158,7 +1196,14 @@ where
                         let input = runtime_state.input(id).expect(
                             "native input runtime state must be initialized before rendering",
                         );
-                        element.child(gpui_base::input::Input::new(&input))
+                        // One line of text sits in the middle of a taller box.
+                        element.child(
+                            div()
+                                .size_full()
+                                .flex()
+                                .items_center()
+                                .child(gpui_base::input::Input::new(&input)),
+                        )
                     }
                     crate::tree::TextControlKind::Textarea => {
                         let textarea = runtime_state.textarea(id).expect(
@@ -1329,7 +1374,7 @@ where
         }
     };
     let is_anchor = displayed && runtime.is_anchor(id);
-    let bounds = PaintCallback::Bounds {
+    let bounds = PaintCallback {
         is_anchor,
         ignores_pointer: is_anchor && tree.ignores_pointer(id),
         runtime,
@@ -1379,7 +1424,7 @@ where
     } else {
         element
     };
-    let element = if matches!(&node.data, NodeData::Anchored(config) if config.occlude) {
+    let element = if node.occlude {
         crate::hit_area::occlude(element)
     } else {
         element
@@ -1438,6 +1483,11 @@ where
                 };
                 content.push_str(text);
                 index += 1;
+            }
+            // An empty line would still be as tall as a line of text.
+            if content.is_empty() {
+                runtime_state.clear_plain_text_selection(first_id);
+                continue;
             }
             rendered.push(render_text_run(
                 first_id,
@@ -1719,6 +1769,51 @@ mod tests {
         assert!(
             runtime_state.selected_plain_text().is_none(),
             "inherited none prevents dragging"
+        );
+
+        // Making the selected text empty clears its selection.
+        tree.borrow_mut()
+            .apply_commands(
+                window_id,
+                vec![
+                    Command::SetStyle {
+                        id: 2,
+                        properties: vec![(
+                            PropertyId::UserSelect,
+                            PropertyValue::String("text".into()),
+                        )],
+                    },
+                    Command::UpdateText {
+                        id: 3,
+                        text: "Select this plain text".into(),
+                    },
+                ],
+            )
+            .unwrap();
+        view.update(cx, |_, cx| cx.notify());
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        assert!(runtime_state.selected_plain_text().is_some());
+        tree.borrow_mut()
+            .apply_commands(
+                window_id,
+                vec![Command::UpdateText {
+                    id: 3,
+                    text: String::new(),
+                }],
+            )
+            .unwrap();
+        view.update(cx, |_, cx| cx.notify());
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            runtime_state.selected_plain_text().is_none(),
+            "emptying the selected text clears its selection"
         );
     }
 
@@ -2601,6 +2696,62 @@ mod tests {
     }
 
     #[gpui::test]
+    fn auto_margins_take_the_free_space_and_empty_text_takes_none(cx: &mut TestAppContext) {
+        let tree = Rc::new(RefCell::new(NativeTree::default()));
+        let window_id = tree.borrow_mut().create_window(1).unwrap();
+        let string = |value: &str| PropertyValue::String(value.into());
+        tree.borrow_mut()
+            .apply_commands(
+                window_id,
+                vec![
+                    container(2),
+                    Command::CreateText {
+                        id: 3,
+                        text: String::new(),
+                    },
+                    container(4),
+                    Command::SetStyle {
+                        id: 2,
+                        properties: vec![
+                            (PropertyId::Display, string("flex")),
+                            (PropertyId::FlexDirection, string("column")),
+                            (PropertyId::Width, PropertyValue::Number(200.0)),
+                            (PropertyId::Gap, PropertyValue::Number(10.0)),
+                        ],
+                    },
+                    Command::SetStyle {
+                        id: 4,
+                        properties: vec![
+                            (PropertyId::Width, PropertyValue::Number(20.0)),
+                            (PropertyId::Height, PropertyValue::Number(30.0)),
+                            (PropertyId::MarginLeft, string("auto")),
+                        ],
+                    },
+                    insert(1, 2),
+                    insert(2, 3),
+                    insert(2, 4),
+                ],
+            )
+            .unwrap();
+        let runtime_state = RuntimeStateRegistry::default();
+        let (view, cx) = cx.add_window_view({
+            let runtime_state = runtime_state.clone();
+            move |_, _| QueryLayoutTestView {
+                tree,
+                runtime_state,
+                window_id,
+            }
+        });
+        finish_test_frames(cx);
+        let parent = request_measure(&runtime_state, 2);
+        let child = request_measure(&runtime_state, 4);
+        view.update(cx, |_, cx| cx.notify());
+        finish_test_frames(cx);
+        assert_measured(parent.try_recv().unwrap().unwrap(), (0.0, 0.0, 200.0, 30.0));
+        assert_measured(child.try_recv().unwrap().unwrap(), (180.0, 0.0, 20.0, 30.0));
+    }
+
+    #[gpui::test]
     fn scroll_into_view_reveals_the_painted_box(cx: &mut TestAppContext) {
         let tree = Rc::new(RefCell::new(NativeTree::default()));
         let window_id = tree.borrow_mut().create_window(1).unwrap();
@@ -3019,7 +3170,7 @@ mod tests {
                 window_id,
                 vec![Command::SetProperty {
                     id: anchored_id,
-                    property: PropertyId::AnchoredOcclude,
+                    property: PropertyId::Occlude,
                     value: PropertyValue::Boolean(false),
                 }],
             )
@@ -3112,6 +3263,53 @@ mod tests {
         // Removing the declaration restores the default (`auto`) behavior.
         update(cx, pointer(parent, 20.0, 20.0, 100.0, PropertyValue::Null));
         assert_eq!(click(cx, 30.0, 30.0), vec![(NativeEventId::Click, child)]);
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
+    fn occlude_keeps_a_press_from_what_is_behind(cx: &mut TestAppContext) {
+        let root = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let parent = root + 1;
+        let button = root + 2;
+        let front = root + 3;
+        let (window_id, _, cx) = open_global_window(
+            cx,
+            root,
+            vec![
+                container(parent),
+                absolute_box(parent, 20.0, 20.0, 100.0),
+                subscribe(parent, NativeEventId::Click),
+                create(button, ElementKind::Button),
+                absolute_box(button, 10.0, 10.0, 60.0),
+                subscribe(button, NativeEventId::Click),
+                container(front),
+                absolute_box(front, 20.0, 20.0, 100.0),
+                set_property(front, PropertyId::Occlude, PropertyValue::Boolean(true)),
+                insert(parent, button),
+                insert(root, parent),
+                insert(root, front),
+            ],
+        );
+        let click = |cx: &mut gpui::VisualTestContext| {
+            crate::events::take_test_emitted_events();
+            cx.simulate_click(point(px(40.0), px(40.0)), Modifiers::default());
+            finish_test_frames(cx);
+            emitted(&[NativeEventId::Click])
+        };
+        // The occluding box swallows the press, so neither the button nor its
+        // parent layer behind it hears about it.
+        assert_eq!(click(cx), vec![]);
+        update_window(
+            cx,
+            window_id,
+            vec![set_property(
+                front,
+                PropertyId::Occlude,
+                PropertyValue::Boolean(false),
+            )],
+        );
+        let clicks = click(cx);
+        assert!(clicks.iter().any(|(_, id)| *id == button), "{clicks:?}");
         close_global_window(window_id);
     }
 
@@ -4308,6 +4506,114 @@ mod tests {
     }
 
     #[gpui::test]
+    fn modal_takes_focus_when_the_focused_element_leaves(cx: &mut TestAppContext) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let (modal, first) = (root_id + 1, root_id + 2);
+        let is_modal =
+            |id| set_property(id, PropertyId::AnchoredModal, PropertyValue::Boolean(true));
+        let (window_id, runtime_state, cx) = open_global_window(
+            cx,
+            root_id,
+            vec![
+                create(modal, ElementKind::Anchored),
+                is_modal(modal),
+                create(first, ElementKind::Button),
+                insert(modal, first),
+            ],
+        );
+        update_window(cx, window_id, vec![insert(root_id, modal)]);
+        assert_eq!(focused_node(cx, &runtime_state), Some(first));
+
+        update_window(
+            cx,
+            window_id,
+            vec![Command::RemoveChild {
+                parent_id: modal,
+                child_id: first,
+            }],
+        );
+        let destroyed = crate::runtime().lock().unwrap().settle(window_id).unwrap();
+        runtime_state.destroy_nodes(&destroyed);
+        cx.update(|window, _| window.refresh());
+        finish_test_frames(cx);
+        assert_eq!(focused_node(cx, &runtime_state), Some(modal));
+
+        cx.update(|window, cx| window.blur(cx));
+        finish_test_frames(cx);
+        assert_eq!(focused_node(cx, &runtime_state), Some(modal));
+
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
+    fn selecting_text_inside_an_open_modal_can_be_copied(cx: &mut TestAppContext) {
+        let root = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let (modal, body, text) = (root + 1, root + 2, root + 3);
+        let (window_id, runtime_state, cx) = open_global_window(
+            cx,
+            root,
+            vec![
+                create(modal, ElementKind::Anchored),
+                set_property(
+                    modal,
+                    PropertyId::AnchoredModal,
+                    PropertyValue::Boolean(true),
+                ),
+                set_property(
+                    modal,
+                    PropertyId::AnchoredDeferred,
+                    PropertyValue::Boolean(false),
+                ),
+                container(body),
+                set_style(
+                    body,
+                    vec![
+                        (PropertyId::Width, PropertyValue::Number(220.0)),
+                        (PropertyId::Height, PropertyValue::Number(30.0)),
+                    ],
+                ),
+                Command::CreateText {
+                    id: text,
+                    text: "Copy this modal text".into(),
+                },
+                insert(body, text),
+                insert(modal, body),
+                insert(root, modal),
+            ],
+        );
+        cx.update(|window, _| window.activate_window());
+        let bounds = runtime_state
+            .client_bounds(body)
+            .expect("modal text is painted");
+        let y = bounds.top() + px(8.0);
+        cx.simulate_mouse_down(
+            point(bounds.left() + px(2.0), y),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_move(
+            point(bounds.right() - px(2.0), y),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_up(
+            point(bounds.right() - px(2.0), y),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        finish_test_frames(cx);
+        let chosen = runtime_state
+            .selected_plain_text()
+            .expect("dragging selects text inside the modal");
+        cx.simulate_keystrokes("cmd-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some(chosen)
+        );
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
     fn attached_layers_follow_their_anchor(cx: &mut TestAppContext) {
         let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
         let (trigger, layer, content) = (root_id + 1, root_id + 2, root_id + 3);
@@ -4470,6 +4776,65 @@ mod tests {
     }
 
     #[gpui::test]
+    fn input_text_is_centred_and_follows_text_align(cx: &mut TestAppContext) {
+        let root = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let input = root + 1;
+        let (window_id, runtime_state, cx) = open_global_window(
+            cx,
+            root,
+            vec![
+                create(input, ElementKind::Input),
+                set_property(
+                    input,
+                    PropertyId::Value,
+                    PropertyValue::String("hello".into()),
+                ),
+                set_style(
+                    input,
+                    vec![
+                        (PropertyId::Width, PropertyValue::Number(300.0)),
+                        (PropertyId::Height, PropertyValue::Number(80.0)),
+                    ],
+                ),
+                insert(root, input),
+            ],
+        );
+        let editor = runtime_state.input(input).unwrap();
+        let outer = runtime_state.client_bounds(input).unwrap();
+        let text = cx.update(|_, cx| {
+            editor.read_with(cx, |editor, _| {
+                (
+                    editor.presentation().text_align(),
+                    editor.text_bounds().unwrap(),
+                )
+            })
+        });
+        assert_eq!(text.0, gpui::TextAlign::Left);
+        assert!(
+            (f32::from(text.1.center().y) - f32::from(outer.center().y)).abs() < 1.0,
+            "input text {:?} should sit in the middle of {:?}",
+            text.1,
+            outer
+        );
+
+        update_window(
+            cx,
+            window_id,
+            vec![set_style(
+                input,
+                vec![(
+                    PropertyId::TextAlign,
+                    PropertyValue::String("center".into()),
+                )],
+            )],
+        );
+        let align =
+            cx.update(|_, cx| editor.read_with(cx, |editor, _| editor.presentation().text_align()));
+        assert_eq!(align, gpui::TextAlign::Center);
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
     fn focused_text_controls_report_each_key_once(cx: &mut TestAppContext) {
         let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
         let (parent, input) = (root_id + 1, root_id + 2);
@@ -4557,6 +4922,24 @@ mod tests {
         assert_eq!(sizes(), []);
         update_window(cx, window_id, vec![absolute_box(target, 90.0, 10.0, 50.0)]);
         assert_eq!(sizes(), [(50.0, 50.0)]);
+
+        // Inside a floating layer, which is painted after everything else.
+        let layer = root_id + 2;
+        update_window(
+            cx,
+            window_id,
+            vec![
+                remove(root_id, target),
+                Command::CreateNode {
+                    id: layer,
+                    kind: ElementKind::Anchored,
+                },
+                insert(layer, target),
+                insert(root_id, layer),
+                absolute_box(target, 0.0, 0.0, 60.0),
+            ],
+        );
+        assert_eq!(sizes(), [(60.0, 60.0)]);
         close_global_window(window_id);
     }
 
