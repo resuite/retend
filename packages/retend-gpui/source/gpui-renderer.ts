@@ -98,7 +98,7 @@ const POINTER_PROPERTY_RANGE = [
 ] as const;
 const LATER_STYLE_PROPERTY_RANGE = [
   PropertyId.UserSelect,
-  PropertyId.BoxShadow,
+  PropertyId.OutlineOffset,
 ] as const;
 const IMAGE_PROPERTY_RANGE = [PropertyId.Alt, PropertyId.ObjectFit] as const;
 const AUDIO_PROPERTY_BY_KEY = {
@@ -116,6 +116,7 @@ const SVG_PROPERTY_BY_KEY = {
 const PSEUDO_STATES = {
   hover: StyleState.Hover,
   focused: StyleState.Focused,
+  focusVisible: StyleState.FocusVisible,
   active: StyleState.Active,
   placeholder: StyleState.Placeholder,
 } as const;

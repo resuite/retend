@@ -46,12 +46,6 @@ fn emit_focus_event(window_id: WindowId, id: NodeId, event: NativeEventId, windo
     TEST_FOCUS_EVENTS.with(|events| events.borrow_mut().push((window_id, id, event)));
     if crate::runtime()
         .lock()
-        .is_ok_and(|mut tree| tree.set_focused(window_id, id, event == NativeEventId::Focus))
-    {
-        window.refresh();
-    }
-    if crate::runtime()
-        .lock()
         .is_ok_and(|tree| tree.has_subscription_in_path(window_id, id, event))
     {
         crate::events::emit(window_id, crate::events::NativeEventPayload::new(event, id));
@@ -123,12 +117,21 @@ fn focus_runtime_node<T: 'static>(
 }
 
 pub(crate) fn prepare_frame<T: 'static>(
-    tree: &NativeTree,
+    tree: &mut NativeTree,
     runtime_state: &RuntimeStateRegistry,
     window_id: WindowId,
     window: &mut Window,
     cx: &mut Context<T>,
 ) -> u64 {
+    // GPUI reports focus changes only after painting, too late for this
+    // frame's styles, so the tree takes focus from the window up front.
+    let focused_node = runtime_state.focused_node(tree.focused_node(window_id), window, cx);
+    tree.sync_focus(
+        window_id,
+        focused_node,
+        window.is_window_active(),
+        window.last_input_was_keyboard(),
+    );
     let generation = runtime_state.begin_frame(tree, window_id);
     if !runtime_state.needs_preparation(tree, window_id) {
         return generation;
@@ -303,8 +306,9 @@ impl Render for RetendRootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_id = self.window_id;
         let runtime_state = self.runtime_state.clone();
-        let content = crate::runtime().lock().ok().and_then(|tree| {
+        let content = crate::runtime().lock().ok().and_then(|mut tree| {
             let native_window = tree.windows.get(&window_id)?;
+            let root_id = native_window.root_id;
             if let Some(fatal) = native_window.fatal.as_ref() {
                 self.runtime_state.reject_queries(
                     "POISONED_RENDERER",
@@ -322,12 +326,12 @@ impl Render for RetendRootView {
                         .child(fatal.javascript_stack.clone())
                         .child(div().id("retend-fatal-reload").child("Reload").on_click(
                             move |_, _, _| {
-                                let reloaded = crate::runtime()
-                                    .lock()
-                                    .ok()
-                                    .is_some_and(|mut tree| {
+                                let reloaded =
+                                    crate::runtime().lock().ok().is_some_and(|mut tree| {
                                         let reloaded = tree.reload_window(window_id).is_ok();
-                                        if reloaded { crate::audio::close(window_id); }
+                                        if reloaded {
+                                            crate::audio::close(window_id);
+                                        }
                                         reloaded
                                     });
                                 if reloaded {
@@ -343,10 +347,10 @@ impl Render for RetendRootView {
                 );
             }
 
-            let generation = prepare_frame(&tree, &self.runtime_state, window_id, window, cx);
+            let generation = prepare_frame(&mut tree, &self.runtime_state, window_id, window, cx);
             Some(crate::render::build_with_runtime(
                 &tree,
-                native_window.root_id,
+                root_id,
                 &self.runtime_state,
                 generation,
                 window,
@@ -1191,8 +1195,9 @@ mod tests {
 
     impl Render for FocusTreeView {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let tree = self.tree.borrow();
-            let generation = prepare_frame(&tree, &self.runtime_state, self.window_id, window, cx);
+            let mut tree = self.tree.borrow_mut();
+            let generation =
+                prepare_frame(&mut tree, &self.runtime_state, self.window_id, window, cx);
             crate::render::build_with_runtime(
                 &tree,
                 tree.windows[&self.window_id].root_id,

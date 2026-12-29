@@ -292,6 +292,12 @@ export interface GpuiStyleDeclarations {
   left?: DimensionValue;
 
   backgroundColor?: GpuiColor;
+  /**
+   * CSS `linear-gradient()` text, painted over `backgroundColor`, such as
+   * `linear-gradient(to right, #ff7a1a, #f05a00 52%, #d94a00)`. Takes two to
+   * four {@link GpuiColor}s, positions in `%`, and an angle or `to` a side.
+   */
+  backgroundImage?: 'none' | `linear-gradient(${string})`;
   color?: GpuiColor;
   opacity?: number;
 
@@ -321,6 +327,11 @@ export interface GpuiStyleDeclarations {
    * every shadow needs a {@link GpuiColor}.
    */
   boxShadow?: string;
+  /** A line around the element that takes no layout space. */
+  outlineWidth?: number;
+  outlineColor?: GpuiColor;
+  /** Gap between the element and its outline. Negative values move it inside. */
+  outlineOffset?: number;
 
   fontSize?: number;
   fontFamily?: string;
@@ -367,6 +378,8 @@ export interface GpuiStyleDeclarations {
 export interface GpuiStyle extends GpuiStyleDeclarations {
   hover?: GpuiStyleDeclarations;
   focused?: GpuiStyleDeclarations;
+  /** Focus while the user is navigating by keyboard, as CSS `:focus-visible`. */
+  focusVisible?: GpuiStyleDeclarations;
   active?: GpuiStyleDeclarations;
 }
 

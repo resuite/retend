@@ -49,6 +49,7 @@ export type ReactiveStyleDeclarations = {
 export type ReactiveStyle = ReactiveStyleDeclarations & {
   hover?: ReactiveStyleDeclarations;
   focused?: ReactiveStyleDeclarations;
+  focusVisible?: ReactiveStyleDeclarations;
   active?: ReactiveStyleDeclarations;
 };
 export type ReactiveTextControlStyle = ReactiveStyle & {

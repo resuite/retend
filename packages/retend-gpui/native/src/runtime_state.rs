@@ -514,6 +514,25 @@ impl RuntimeStateRegistry {
         }
     }
 
+    /// The node whose focus handle has the window's focus.
+    /// `previous` is the last known answer, checked first because it rarely changes.
+    pub fn focused_node(
+        &self,
+        previous: Option<NodeId>,
+        window: &Window,
+        cx: &App,
+    ) -> Option<NodeId> {
+        let handle = window.focused(cx)?;
+        let state = self.0.borrow();
+        let has_focus = |focus: &FocusState| focus.handle == handle;
+        previous
+            .filter(|id| state.focus.get(id).is_some_and(has_focus))
+            .or_else(|| {
+                let (id, _) = state.focus.iter().find(|(_, focus)| has_focus(focus))?;
+                Some(*id)
+            })
+    }
+
     pub fn focus_handle(&self, id: NodeId) -> Option<FocusHandle> {
         self.0
             .borrow()
@@ -1219,11 +1238,13 @@ fn scroll_into_view(state: &mut RuntimeState, id: NodeId) -> bool {
         // is composed first so the target's box is projected exactly once;
         // bounding an already-bounded box would inflate rotated targets.
         let target_node = &state.frame.nodes[&id];
-        let target = into_viewport.compose(target_node.transform).transform_bounds(
-            target_node
-                .bounds
-                .expect("validated target bounds must remain available"),
-        );
+        let target = into_viewport
+            .compose(target_node.transform)
+            .transform_bounds(
+                target_node
+                    .bounds
+                    .expect("validated target bounds must remain available"),
+            );
         let dx = nearest_scroll_delta(
             f32::from(target.left()),
             f32::from(target.right()),

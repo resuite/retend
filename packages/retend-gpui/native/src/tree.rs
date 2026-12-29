@@ -464,10 +464,12 @@ pub struct NativeNode {
     base_style: Vec<(PropertyId, PropertyValue)>,
     hover_style: Option<Vec<(PropertyId, PropertyValue)>>,
     focused_style: Option<Vec<(PropertyId, PropertyValue)>>,
+    focus_visible_style: Option<Vec<(PropertyId, PropertyValue)>>,
     active_style: Option<Vec<(PropertyId, PropertyValue)>>,
     pub(crate) placeholder_color: Option<u32>,
     hovered: bool,
     focused: bool,
+    focus_visible: bool,
     pub(crate) motion: MotionBridgeState,
     pub subscriptions: u32,
     pub tab_index: Option<isize>,
@@ -485,10 +487,12 @@ impl NativeNode {
             base_style: Vec::new(),
             hover_style: None,
             focused_style: None,
+            focus_visible_style: None,
             active_style: None,
             placeholder_color: None,
             hovered: false,
             focused: false,
+            focus_visible: false,
             motion: MotionBridgeState::default(),
             subscriptions: 0,
             tab_index: None,
@@ -542,10 +546,6 @@ impl NativeNode {
         self.active_style.is_some()
     }
 
-    pub(crate) fn tracks_focused(&self) -> bool {
-        self.focused_style.is_some()
-    }
-
     fn has_hover_style(&self) -> bool {
         self.hover_style
             .as_ref()
@@ -554,6 +554,12 @@ impl NativeNode {
 
     fn has_focused_style(&self) -> bool {
         self.focused_style
+            .as_ref()
+            .is_some_and(|style| !style.is_empty())
+    }
+
+    fn has_focus_visible_style(&self) -> bool {
+        self.focus_visible_style
             .as_ref()
             .is_some_and(|style| !style.is_empty())
     }
@@ -573,6 +579,7 @@ impl NativeNode {
             None => self.base_style = properties,
             Some(StyleState::Hover) => self.hover_style = Some(properties),
             Some(StyleState::Focused) => self.focused_style = Some(properties),
+            Some(StyleState::FocusVisible) => self.focus_visible_style = Some(properties),
             Some(StyleState::Active) => self.active_style = Some(properties),
             Some(StyleState::Placeholder) => {
                 self.placeholder_color = properties
@@ -592,6 +599,10 @@ impl NativeNode {
             (
                 self.focused,
                 self.focused_style.as_deref().unwrap_or_default(),
+            ),
+            (
+                self.focus_visible,
+                self.focus_visible_style.as_deref().unwrap_or_default(),
             ),
             (active, self.active_style.as_deref().unwrap_or_default()),
         ];
@@ -613,6 +624,9 @@ pub struct WindowState {
     pub pending_detached: HashSet<NodeId>,
     pub mousedownoutside_subscribers: HashSet<NodeId>,
     active_nodes: HashSet<NodeId>,
+    focused_node: Option<NodeId>,
+    /// Whether `focused_node` matches `focusVisible` while the window is active.
+    focus_visible: bool,
     audio_ids: HashSet<NodeId>,
     audio_dirty: HashSet<NodeId>,
     pub fatal: Option<FatalDiagnostic>,
@@ -659,6 +673,8 @@ impl NativeTree {
                 pending_detached: HashSet::new(),
                 mousedownoutside_subscribers: HashSet::new(),
                 active_nodes: HashSet::new(),
+                focused_node: None,
+                focus_visible: false,
                 audio_ids: HashSet::new(),
                 audio_dirty: HashSet::new(),
                 fatal: None,
@@ -686,6 +702,7 @@ impl NativeTree {
         window.pending_detached.clear();
         window.mousedownoutside_subscribers.clear();
         window.active_nodes.clear();
+        window.focused_node = None;
         window.audio_ids.clear();
         window.audio_dirty.clear();
         window.fatal = None;
@@ -772,29 +789,63 @@ impl NativeTree {
         changed
     }
 
-    pub fn set_focused(&mut self, window_id: WindowId, id: NodeId, focused: bool) -> bool {
-        let Some(active) = self
-            .windows
-            .get(&window_id)
-            .map(|window| window.active_nodes.contains(&id))
-        else {
+    pub(crate) fn focused_node(&self, window_id: WindowId) -> Option<NodeId> {
+        self.windows.get(&window_id)?.focused_node
+    }
+
+    /// Takes over the window's focus before a frame resolves its styles, and
+    /// returns whether any style changed.
+    ///
+    /// As with CSS `:focus-visible`, focus matches when the last input came
+    /// from the keyboard, and always in text controls. It then keeps matching
+    /// until focus moves, so that moving the mouse does not hide it. An inactive
+    /// window shows no focus, but remembers it.
+    pub(crate) fn sync_focus(
+        &mut self,
+        window_id: WindowId,
+        focused_node: Option<NodeId>,
+        window_active: bool,
+        keyboard_input: bool,
+    ) -> bool {
+        // A disabled control keeps the window's focus, but no longer shows it.
+        let focused = focused_node.and_then(|id| {
+            let node = self.nodes.get(&id)?;
+            (node.window_id == window_id && node.effective_tab_index().is_some())
+                .then_some((id, matches!(node.data, NodeData::TextControl { .. })))
+        });
+        let focused_node = focused.map(|(id, _)| id);
+        let Some(window) = self.windows.get_mut(&window_id) else {
             return false;
         };
-        let Some(node) = self
-            .nodes
-            .get_mut(&id)
-            .filter(|node| node.window_id == window_id && node.tracks_focused())
-        else {
-            return false;
-        };
-        if node.focused == focused {
-            return false;
+        let previous = std::mem::replace(&mut window.focused_node, focused_node);
+        window.focus_visible = focused.is_some_and(|(_, is_text_control)| {
+            is_text_control || keyboard_input || (window.focus_visible && previous == focused_node)
+        });
+        let focus_visible = window_active && window.focus_visible;
+        let mut changed = false;
+        if let Some(id) = previous.filter(|_| previous != focused_node) {
+            changed |= self.set_focus_state(id, false, false);
         }
-        node.focused = focused;
-        let changed = node.has_focused_style();
-        node.resolve_author_style(active);
+        if let Some(id) = focused_node {
+            changed |= self.set_focus_state(id, window_active, focus_visible);
+        }
         if changed {
             self.mark_window_style_changed(window_id);
+        }
+        changed
+    }
+
+    fn set_focus_state(&mut self, id: NodeId, focused: bool, focus_visible: bool) -> bool {
+        let Some(node) = self.nodes.get_mut(&id) else {
+            return false;
+        };
+        let changed = (node.focused != focused && node.has_focused_style())
+            || (node.focus_visible != focus_visible && node.has_focus_visible_style());
+        node.focused = focused;
+        node.focus_visible = focus_visible;
+        if changed {
+            let active = self.windows[&node.window_id].active_nodes.contains(&id);
+            node.resolve_author_style(active);
         }
         changed
     }
@@ -1260,6 +1311,9 @@ impl NativeTree {
                 window.mousedownoutside_subscribers.remove(&id);
             }
             window.active_nodes.remove(&id);
+            if window.focused_node == Some(id) {
+                window.focused_node = None;
+            }
             window.audio_ids.remove(&id);
         }
         for child_id in node.children {
@@ -1523,19 +1577,12 @@ impl NativeTree {
                         Ok(())
                     }
                     (PropertyId::Alt, NodeData::Svg { alt, .. }) => {
-                        *alt = nullable_string(
-                            index,
-                            value,
-                            "Svg alt must be a string or null.",
-                        )?;
+                        *alt = nullable_string(index, value, "Svg alt must be a string or null.")?;
                         Ok(())
                     }
                     (PropertyId::Alt, NodeData::Image { alt, .. }) => {
-                        *alt = nullable_string(
-                            index,
-                            value,
-                            "Image alt must be a string or null.",
-                        )?;
+                        *alt =
+                            nullable_string(index, value, "Image alt must be a string or null.")?;
                         Ok(())
                     }
                     (PropertyId::ObjectFit, NodeData::Image { object_fit, .. }) => {
@@ -2229,49 +2276,118 @@ mod tests {
         assert_eq!(error.code, "INVALID_PROPERTY_VALUE");
     }
 
-    #[test]
-    fn focused_style_resolves_between_hover_and_active() {
+    /// A tree with node 2 styled with a distinct opacity per state.
+    fn focus_test_tree(kind: ElementKind, states: &[(StyleState, f64)]) -> (NativeTree, WindowId) {
         let (mut tree, window, _) = setup();
-        let opacity = |tree: &NativeTree| {
-            tree.nodes[&2]
-                .style
-                .as_deref()
-                .and_then(|style| style.opacity)
-        };
-        let pseudo = |state, value| {
+        let mut commands = vec![
+            Command::CreateNode { id: 2, kind },
+            style(2, PropertyId::Opacity, PropertyValue::Number(1.0)),
+        ];
+        commands.extend(states.iter().map(|(state, value)| {
             pseudo_style(
                 2,
-                state,
-                vec![(PropertyId::Opacity, PropertyValue::Number(value))],
+                *state,
+                vec![(PropertyId::Opacity, PropertyValue::Number(*value))],
             )
-        };
-        tree.apply_commands(
-            window,
-            vec![
-                Command::CreateNode {
-                    id: 2,
-                    kind: ElementKind::Container,
-                },
-                style(2, PropertyId::Opacity, PropertyValue::Number(1.0)),
-                pseudo(StyleState::Hover, 0.5),
-                pseudo(StyleState::Focused, 0.25),
-                pseudo(StyleState::Active, 0.1),
-            ],
-        )
-        .unwrap();
-        assert_eq!(opacity(&tree), Some(1.0));
+        }));
+        tree.apply_commands(window, commands).unwrap();
+        (tree, window)
+    }
 
-        assert!(tree.set_focused(window, 2, true));
-        assert_eq!(opacity(&tree), Some(0.25));
+    fn opacity(tree: &NativeTree) -> Option<f32> {
+        tree.nodes[&2]
+            .style
+            .as_deref()
+            .and_then(|style| style.opacity)
+    }
+
+    #[test]
+    fn focus_styles_resolve_between_hover_and_active() {
+        let (mut tree, window) = focus_test_tree(
+            ElementKind::Button,
+            &[
+                (StyleState::Hover, 0.5),
+                (StyleState::Focused, 0.25),
+                (StyleState::FocusVisible, 0.15),
+                (StyleState::Active, 0.1),
+            ],
+        );
+        assert_eq!(opacity(&tree), Some(1.0));
         tree.set_hovered(window, 2, true);
+        assert_eq!(opacity(&tree), Some(0.5));
+        assert!(tree.sync_focus(window, Some(2), true, false));
         assert_eq!(opacity(&tree), Some(0.25));
+        assert!(tree.sync_focus(window, Some(2), true, true));
+        assert_eq!(opacity(&tree), Some(0.15));
         tree.press_node(window, 2);
         assert_eq!(opacity(&tree), Some(0.1));
 
         tree.release_pointer(window);
         tree.set_hovered(window, 2, false);
-        assert!(tree.set_focused(window, 2, false));
+        assert_eq!(opacity(&tree), Some(0.15));
+        assert!(tree.sync_focus(window, None, true, true));
         assert_eq!(opacity(&tree), Some(1.0));
+    }
+
+    #[test]
+    fn focus_visible_starts_with_the_keyboard_and_ends_when_focus_moves() {
+        let (mut tree, window) =
+            focus_test_tree(ElementKind::Button, &[(StyleState::FocusVisible, 0.15)]);
+        // Focusing with the mouse changes nothing this element shows.
+        assert!(!tree.sync_focus(window, Some(2), true, false));
+        assert_eq!(opacity(&tree), Some(1.0));
+
+        assert!(tree.sync_focus(window, Some(2), true, true));
+        assert_eq!(opacity(&tree), Some(0.15));
+        assert!(!tree.sync_focus(window, Some(2), true, false));
+        assert_eq!(opacity(&tree), Some(0.15));
+
+        // Focusing with the mouse again starts over.
+        assert!(tree.sync_focus(window, None, true, false));
+        assert_eq!(opacity(&tree), Some(1.0));
+        assert!(!tree.sync_focus(window, Some(2), true, false));
+        assert_eq!(opacity(&tree), Some(1.0));
+    }
+
+    #[test]
+    fn an_inactive_window_hides_focus_until_it_is_active_again() {
+        let (mut tree, window) = focus_test_tree(
+            ElementKind::Button,
+            &[
+                (StyleState::Focused, 0.25),
+                (StyleState::FocusVisible, 0.15),
+            ],
+        );
+        assert!(tree.sync_focus(window, Some(2), true, true));
+        assert!(tree.sync_focus(window, Some(2), false, false));
+        assert_eq!(opacity(&tree), Some(1.0));
+        assert!(tree.sync_focus(window, Some(2), true, false));
+        assert_eq!(opacity(&tree), Some(0.15));
+    }
+
+    #[test]
+    fn focus_visible_style_added_during_keyboard_focus_applies() {
+        let (mut tree, window) = focus_test_tree(ElementKind::Button, &[]);
+        assert!(!tree.sync_focus(window, Some(2), true, true));
+        tree.apply_commands(
+            window,
+            vec![pseudo_style(
+                2,
+                StyleState::FocusVisible,
+                vec![(PropertyId::Opacity, PropertyValue::Number(0.15))],
+            )],
+        )
+        .unwrap();
+        assert_eq!(opacity(&tree), Some(0.15));
+    }
+
+    #[test]
+    fn text_controls_match_focus_visible_however_they_were_focused() {
+        for kind in [ElementKind::Input, ElementKind::Textarea] {
+            let (mut tree, window) = focus_test_tree(kind, &[(StyleState::FocusVisible, 0.15)]);
+            assert!(tree.sync_focus(window, Some(2), true, false));
+            assert_eq!(opacity(&tree), Some(0.15), "{kind:?}");
+        }
     }
 
     #[test]
@@ -3493,7 +3609,7 @@ mod tests {
             ],
         )
         .unwrap();
-        assert!(tree.set_focused(peer, 2, true));
+        assert!(tree.sync_focus(peer, Some(2), true, false));
         assert!(tree.is_presented(peer, 2));
         let peer_revision = tree.windows[&peer].revision;
         let peer_snapshot = tree.text_control_snapshot(peer, 2).unwrap();
@@ -3512,6 +3628,11 @@ mod tests {
                         Command::CreateNode {
                             id: 102,
                             kind: ElementKind::Image,
+                        },
+                        Command::SetProperty {
+                            id: 101,
+                            property: PropertyId::TabIndex,
+                            value: PropertyValue::Number(0.0),
                         },
                         Command::CreateNode {
                             id: 103,
@@ -3559,10 +3680,11 @@ mod tests {
                 .unwrap();
                 assert!(tree.press_node(window, 101));
                 assert!(tree.set_hovered(window, 101, true));
-                assert!(tree.set_focused(window, 101, true));
+                assert!(tree.sync_focus(window, Some(101), true, false));
                 assert!(tree.is_presented(window, 101));
                 assert!(!tree.is_presented(window, 102));
                 assert_eq!(tree.windows[&window].active_nodes.len(), 1);
+                assert_eq!(tree.focused_node(window), Some(101));
                 assert_eq!(tree.windows[&window].pending_detached.len(), 1);
                 assert_eq!(tree.windows[&window].mousedownoutside_subscribers.len(), 2);
 

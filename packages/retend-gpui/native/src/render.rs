@@ -414,8 +414,10 @@ fn with_native_events<T: StatefulInteractiveElement>(
     if let Some(focus) = runtime.tracked_focus_handle(id) {
         element = element.track_focus(&focus);
     } else if let Some(focus) = runtime.external_focus_handle(id) {
-        element = element.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            focus.focus(window, cx)
+        element = element.on_any_mouse_down(move |_, window, cx| {
+            focus.focus(window, cx);
+            // Keeps an ancestor from taking the focus back on this press.
+            window.prevent_default();
         });
     }
     if let Some(scroll) = runtime.scroll_handle(id) {
@@ -457,8 +459,9 @@ fn with_native_events<T: StatefulInteractiveElement>(
             element.on_click(move |event, window, cx| emit_click(window_id, id, event, window, cx));
     }
     if interest.has(NativeEventId::ContextMenu) {
-        element = element
-            .on_aux_click(move |event, window, cx| emit_aux_click(window_id, id, event, window, cx));
+        element = element.on_aux_click(move |event, window, cx| {
+            emit_aux_click(window_id, id, event, window, cx)
+        });
     }
     if pseudo.hover
         || interest.has(NativeEventId::MouseEnter)
@@ -1454,7 +1457,7 @@ mod tests {
 
     use super::*;
     use crate::protocol::{Command, PropertyValue};
-    use crate::protocol_generated::{ElementKind, PropertyId};
+    use crate::protocol_generated::{ElementKind, PropertyId, StyleState};
     use crate::runtime_state::{
         LayoutOperation, MeasureResponder, Measurement, ScrollOffset, ScrollResponder,
     };
@@ -1706,9 +1709,9 @@ mod tests {
 
     impl Render for QueryLayoutTestView {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let tree = self.tree.borrow();
+            let mut tree = self.tree.borrow_mut();
             let generation = crate::platform::prepare_frame(
-                &tree,
+                &mut tree,
                 &self.runtime_state,
                 self.window_id,
                 window,
@@ -1726,11 +1729,11 @@ mod tests {
 
     impl Render for GlobalTreeTestView {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let tree = crate::runtime()
+            let mut tree = crate::runtime()
                 .lock()
                 .expect("global native tree must remain available in render tests");
             let generation = crate::platform::prepare_frame(
-                &tree,
+                &mut tree,
                 &self.runtime_state,
                 self.window_id,
                 window,
@@ -2582,7 +2585,10 @@ mod tests {
         cx.update(|window, _| window.refresh());
         finish_test_frames(cx);
         // Parent: 100x100 at (100, 100) scaled 2x about (150, 150).
-        assert_measured(parent.try_recv().unwrap().unwrap(), (50.0, 50.0, 200.0, 200.0));
+        assert_measured(
+            parent.try_recv().unwrap().unwrap(),
+            (50.0, 50.0, 200.0, 200.0),
+        );
         // Child layout (110, 110, 20x20), shifted 5px right, then scaled with
         // the parent: (115 - 150) * 2 + 150 = 80, (110 - 150) * 2 + 150 = 70.
         let child = child.try_recv().unwrap().unwrap();
@@ -2757,8 +2763,7 @@ mod tests {
         // The target sits at 75..95 of a 100px viewport: already visible. The
         // viewport is rotated 45deg, so its window-space bounding box, bounded
         // again after mapping back, would reach past 100 and scroll by ~5.
-        let (tree, window_id) =
-            scroll_into_view_fixture((PropertyId::Rotate, "45deg"), 75.0);
+        let (tree, window_id) = scroll_into_view_fixture((PropertyId::Rotate, "45deg"), 75.0);
         assert_eq!(
             scroll_offset_after_scroll_into_view(cx, tree, window_id),
             0.0
@@ -3060,8 +3065,7 @@ mod tests {
         let parent = root + 2;
         let child = root + 3;
         let pointer = |id: NodeId, left: f64, top: f64, size: f64, value: PropertyValue| {
-            let Command::SetStyle { mut properties, .. } = absolute_box(id, left, top, size)
-            else {
+            let Command::SetStyle { mut properties, .. } = absolute_box(id, left, top, size) else {
                 unreachable!()
             };
             properties.push((PropertyId::PointerEvents, value));
@@ -3085,13 +3089,7 @@ mod tests {
                 ),
                 subscribe(parent, NativeEventId::Click),
                 container(child),
-                pointer(
-                    child,
-                    0.0,
-                    0.0,
-                    40.0,
-                    PropertyValue::String("auto".into()),
-                ),
+                pointer(child, 0.0, 0.0, 40.0, PropertyValue::String("auto".into())),
                 subscribe(child, NativeEventId::Click),
                 insert(parent, child),
                 insert(root, parent),
@@ -3113,14 +3111,8 @@ mod tests {
             finish_test_frames(cx);
         };
         // `none` on the parent passes through, even where the child says `auto`.
-        assert_eq!(
-            click(cx, 30.0, 30.0),
-            vec![(NativeEventId::Click, back)]
-        );
-        assert_eq!(
-            click(cx, 90.0, 90.0),
-            vec![(NativeEventId::Click, back)]
-        );
+        assert_eq!(click(cx, 30.0, 30.0), vec![(NativeEventId::Click, back)]);
+        assert_eq!(click(cx, 90.0, 90.0), vec![(NativeEventId::Click, back)]);
         // `auto` restores targeting for the subtree.
         update(
             cx,
@@ -3132,19 +3124,10 @@ mod tests {
                 PropertyValue::String("auto".into()),
             ),
         );
-        assert_eq!(
-            click(cx, 30.0, 30.0),
-            vec![(NativeEventId::Click, child)]
-        );
+        assert_eq!(click(cx, 30.0, 30.0), vec![(NativeEventId::Click, child)]);
         // Removing the declaration restores the default (`auto`) behavior.
-        update(
-            cx,
-            pointer(parent, 20.0, 20.0, 100.0, PropertyValue::Null),
-        );
-        assert_eq!(
-            click(cx, 30.0, 30.0),
-            vec![(NativeEventId::Click, child)]
-        );
+        update(cx, pointer(parent, 20.0, 20.0, 100.0, PropertyValue::Null));
+        assert_eq!(click(cx, 30.0, 30.0), vec![(NativeEventId::Click, child)]);
         close_global_window(window_id);
     }
 
@@ -3771,6 +3754,93 @@ mod tests {
         close_global_window(window_id);
     }
 
+    /// Commands for a focusable 80px box that paints 60px wide while focused
+    /// and 40px wide while focus is visible.
+    fn focus_test_box(root_id: NodeId, id: NodeId, kind: ElementKind, left: f64) -> Vec<Command> {
+        let width = |state, width| Command::SetPseudoStyle {
+            id,
+            state,
+            properties: vec![(PropertyId::Width, PropertyValue::Number(width))],
+        };
+        vec![
+            Command::CreateNode { id, kind },
+            absolute_box(id, left, 100.0, 80.0),
+            focusable(id),
+            width(StyleState::Focused, 60.0),
+            width(StyleState::FocusVisible, 40.0),
+            insert(root_id, id),
+        ]
+    }
+
+    #[gpui::test]
+    fn focus_styles_paint_as_focus_moves(cx: &mut TestAppContext) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let (first, second, input) = (root_id + 1, root_id + 2, root_id + 3);
+        let mut commands = focus_test_box(root_id, first, ElementKind::Button, 100.0);
+        commands.extend(focus_test_box(root_id, second, ElementKind::Button, 200.0));
+        commands.extend(focus_test_box(root_id, input, ElementKind::Input, 300.0));
+        let (window_id, _, cx) = open_global_window(cx, root_id, commands);
+        cx.update(|window, _| window.activate_window());
+        finish_test_frames(cx);
+        let painted = |cx: &mut gpui::VisualTestContext| {
+            [first, second, input].map(|id| f32::from(node_bounds(cx, id).size.width))
+        };
+        let click = |cx: &mut gpui::VisualTestContext, x: f32| {
+            cx.simulate_click(point(px(x), px(120.0)), Modifiers::default());
+            finish_test_frames(cx);
+        };
+        assert_eq!(painted(cx), [80.0, 80.0, 80.0]);
+
+        click(cx, 110.0);
+        assert_eq!(painted(cx), [60.0, 80.0, 80.0]);
+        cx.simulate_keystrokes("tab");
+        finish_test_frames(cx);
+        assert_eq!(painted(cx), [80.0, 40.0, 80.0]);
+
+        // Moving the mouse keeps it, because focus has not moved.
+        cx.simulate_mouse_move(point(px(4.0), px(4.0)), None, Modifiers::default());
+        finish_test_frames(cx);
+        assert_eq!(painted(cx), [80.0, 40.0, 80.0]);
+
+        // A disabled button stops showing the focus it had, until it is enabled again.
+        for (disabled, width) in [(true, 80.0), (false, 60.0)] {
+            crate::runtime()
+                .lock()
+                .unwrap()
+                .apply_commands(
+                    window_id,
+                    vec![Command::SetProperty {
+                        id: second,
+                        property: PropertyId::Disabled,
+                        value: PropertyValue::Boolean(disabled),
+                    }],
+                )
+                .unwrap();
+            cx.update(|window, _| window.refresh());
+            finish_test_frames(cx);
+            assert_eq!(painted(cx), [80.0, width, 80.0]);
+        }
+
+        // A key press shows it for a button that was focused with the mouse.
+        click(cx, 110.0);
+        assert_eq!(painted(cx), [60.0, 80.0, 80.0]);
+        cx.simulate_keystrokes("a");
+        finish_test_frames(cx);
+        assert_eq!(painted(cx), [40.0, 80.0, 80.0]);
+
+        // A text control matches even when it is pressed, here on its padding and
+        // with either button.
+        for button in [MouseButton::Left, MouseButton::Right] {
+            click(cx, 110.0);
+            cx.simulate_mouse_down(point(px(310.0), px(120.0)), button, Modifiers::default());
+            cx.simulate_mouse_up(point(px(310.0), px(120.0)), button, Modifiers::default());
+            finish_test_frames(cx);
+            assert_eq!(painted(cx), [80.0, 80.0, 40.0], "{button:?}");
+        }
+
+        close_global_window(window_id);
+    }
+
     #[gpui::test]
     fn ancestor_context_menu_subscription_targets_the_inner_node(cx: &mut TestAppContext) {
         let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
@@ -3797,11 +3867,17 @@ mod tests {
         cx.simulate_mouse_down(child.center(), MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(child.center(), MouseButton::Right, Modifiers::default());
         finish_test_frames(cx);
-        assert_eq!(emitted(&kinds), vec![(NativeEventId::ContextMenu, child_id)]);
+        assert_eq!(
+            emitted(&kinds),
+            vec![(NativeEventId::ContextMenu, child_id)]
+        );
 
         focus_node(cx, &runtime_state, child_id);
         cx.simulate_keystrokes("shift-f10");
-        assert_eq!(emitted(&kinds), vec![(NativeEventId::ContextMenu, child_id)]);
+        assert_eq!(
+            emitted(&kinds),
+            vec![(NativeEventId::ContextMenu, child_id)]
+        );
 
         close_global_window(window_id);
     }
@@ -3845,9 +3921,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn right_click_reopens_context_menu_while_outside_listener_is_active(
-        cx: &mut TestAppContext,
-    ) {
+    fn right_click_reopens_context_menu_while_outside_listener_is_active(cx: &mut TestAppContext) {
         let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
         let target_id = root_id + 1;
         let menu_id = root_id + 2;
@@ -3998,7 +4072,9 @@ mod tests {
         cx.update(init);
         let tree = Rc::new(RefCell::new(NativeTree::default()));
         let window_id = tree.borrow_mut().create_window(1).unwrap();
-        tree.borrow_mut().apply_commands(window_id, commands).unwrap();
+        tree.borrow_mut()
+            .apply_commands(window_id, commands)
+            .unwrap();
         let runtime_state = RuntimeStateRegistry::default();
         let (_, cx) = cx.add_window_view(move |_, _| QueryLayoutTestView {
             tree,
@@ -4062,7 +4138,9 @@ mod tests {
 
         let cx = render_commands(cx, commands);
         let size_of = |cx: &mut gpui::VisualTestContext, selector| {
-            cx.debug_bounds(selector).expect("svg should be laid out").size
+            cx.debug_bounds(selector)
+                .expect("svg should be laid out")
+                .size
         };
         assert_eq!(size_of(cx, "retend-node-2"), gpui::size(px(16.), px(16.)));
         assert_eq!(size_of(cx, "retend-node-3"), gpui::size(px(24.), px(24.)));

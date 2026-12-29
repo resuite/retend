@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex, PoisonError};
+
 use gpui::Styled;
 
 use crate::motion::TransitionSpec;
@@ -165,6 +168,9 @@ native_style! {
         border_color: u32 => BorderColor(parse_color), border_color(gpui::rgba);
         border_radius: f32 => BorderRadius(parse_nonnegative_number), rounded(gpui::px);
         box_shadow: Vec<gpui::BoxShadow> => BoxShadow(parse_box_shadow), shadow(std::convert::identity);
+        outline_width: f32 => OutlineWidth(parse_nonnegative_number), outline_width(gpui::px);
+        outline_color: u32 => OutlineColor(parse_color), outline_color(gpui::rgba);
+        outline_offset: f32 => OutlineOffset(parse_number), outline_offset(gpui::px);
         font_size: f32 => FontSize(parse_nonnegative_number), text_size(gpui::px);
         font_family: String => FontFamily(parse_string), font_family(std::convert::identity);
         font_weight: f32 => FontWeight(parse_font_weight), font_weight(gpui::FontWeight);
@@ -172,6 +178,7 @@ native_style! {
         line_height: f32 => LineHeight(parse_nonnegative_number), line_height(gpui::px);
     }
     custom {
+        background_image: crate::gradient::LinearGradient => BackgroundImage(parse_background_image);
         scale: [f32; 2] => Scale(crate::transform::parse_scale);
         rotate: f32 => Rotate(crate::transform::parse_rotate);
         translate: crate::transform::Translation => Translate(crate::transform::parse_translate);
@@ -196,6 +203,16 @@ impl NativeStyle {
             };
         }
         element = self.apply_fields(element);
+        if let Some(gradient) = &self.background_image {
+            let background = &mut element.style().background;
+            let color = background
+                .as_ref()
+                .and_then(gpui::Fill::color)
+                .and_then(|color| color.as_solid());
+            if let Some(fill) = gradient.background(color.map(Into::into)) {
+                *background = Some(fill.into());
+            }
+        }
         if let Some(value) = self.row_gap.or(self.gap) {
             element.style().gap.height = Some(gpui::px(value).into());
         }
@@ -429,7 +446,7 @@ pub(crate) fn parse_color(value: &PropertyValue) -> Option<u32> {
     }
 }
 
-fn parse_color_text(value: &str) -> Option<u32> {
+pub(crate) fn parse_color_text(value: &str) -> Option<u32> {
     if let Some(hex) = value.strip_prefix('#') {
         return parse_hex_color(hex);
     }
@@ -612,12 +629,45 @@ fn parse_named_color(value: &str) -> Option<u32> {
     })
 }
 
-/// Parses CSS `box-shadow` text: `none`, or comma-separated shadows. Colors are
-/// required because `currentcolor`, the CSS default, is unsupported.
 fn parse_box_shadow(value: &PropertyValue) -> Option<Vec<gpui::BoxShadow>> {
+    parse_or_warn("boxShadow", value, parse_shadow_list)
+}
+
+fn parse_background_image(value: &PropertyValue) -> Option<crate::gradient::LinearGradient> {
+    parse_or_warn(
+        "backgroundImage",
+        value,
+        crate::gradient::parse_background_image,
+    )
+}
+
+/// Parses text, and reports text that cannot be used, which otherwise just shows
+/// nothing. Styles resolve again on every state change, so each text is reported once.
+fn parse_or_warn<T>(
+    property: &'static str,
+    value: &PropertyValue,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> Option<T> {
+    /// Styles resolve on both the JavaScript and the UI thread.
+    static REPORTED: LazyLock<Mutex<HashSet<(&str, String)>>> = LazyLock::new(Mutex::default);
+    /// Keeps generated values from growing the list without end.
+    const MAX_REPORTS: usize = 100;
     let PropertyValue::String(value) = value else {
         return None;
     };
+    let parsed = parse(value);
+    if parsed.is_none() {
+        let mut reported = REPORTED.lock().unwrap_or_else(PoisonError::into_inner);
+        if reported.len() < MAX_REPORTS && reported.insert((property, value.clone())) {
+            eprintln!("[retend-gpui] Ignored {property}: '{value}' is not supported.");
+        }
+    }
+    parsed
+}
+
+/// Parses CSS `box-shadow` text: `none`, or comma-separated shadows. Colors are
+/// required because `currentcolor`, the CSS default, is unsupported.
+fn parse_shadow_list(value: &str) -> Option<Vec<gpui::BoxShadow>> {
     if value.trim_ascii().eq_ignore_ascii_case("none") {
         return Some(Vec::new());
     }
@@ -786,8 +836,14 @@ mod tests {
         // GPUI's CSS comments swap these diagonals; its platform implementations
         // and variant names agree on the actual native directions.
         for (value, expected) in [
-            ("nesw-resize", Some(gpui::CursorStyle::ResizeUpRightDownLeft)),
-            ("nwse-resize", Some(gpui::CursorStyle::ResizeUpLeftDownRight)),
+            (
+                "nesw-resize",
+                Some(gpui::CursorStyle::ResizeUpRightDownLeft),
+            ),
+            (
+                "nwse-resize",
+                Some(gpui::CursorStyle::ResizeUpLeftDownRight),
+            ),
             ("zoom-in", None),
             ("zoom-out", None),
         ] {
@@ -815,6 +871,39 @@ mod tests {
             &PropertyValue::String("not-wrap".into()),
         );
         assert_eq!(style.flex_wrap, None);
+    }
+
+    #[test]
+    fn background_image_paints_over_the_background_color() {
+        let background = |image: Option<&str>| {
+            let mut style = NativeStyle::default();
+            style.set_property(
+                PropertyId::BackgroundColor,
+                &PropertyValue::String("#0000ff".into()),
+            );
+            if let Some(image) = image {
+                assert!(style.set_property(
+                    PropertyId::BackgroundImage,
+                    &PropertyValue::String(image.into())
+                ));
+            }
+            style.apply(gpui::div()).style().background.clone()
+        };
+        let plain = background(None);
+        assert!(plain.is_some());
+        assert_ne!(background(Some("linear-gradient(red, blue)")), plain);
+        assert_eq!(background(Some("none")), plain);
+        assert_eq!(background(Some("linear-gradient(red)")), plain);
+    }
+
+    #[test]
+    fn outline_width_rejects_negative_values_but_offset_accepts_them() {
+        let mut style = NativeStyle::default();
+        for property in [PropertyId::OutlineWidth, PropertyId::OutlineOffset] {
+            assert!(style.set_property(property, &PropertyValue::Number(-2.0)));
+        }
+        assert_eq!(style.outline_width, None);
+        assert_eq!(style.outline_offset, Some(-2.0));
     }
 
     /// Sets `value` over an existing shadow, so clearing is observable.

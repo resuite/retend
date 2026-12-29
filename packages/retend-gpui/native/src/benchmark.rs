@@ -67,10 +67,10 @@ struct BenchmarkView {
 impl Render for BenchmarkView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.timings.renders.set(self.timings.renders.get() + 1);
-        let tree = self.tree.borrow();
+        let mut tree = self.tree.borrow_mut();
 
         let started = Instant::now();
-        let generation = prepare_frame(&tree, &self.runtime, self.window_id, window, cx);
+        let generation = prepare_frame(&mut tree, &self.runtime, self.window_id, window, cx);
         self.timings.prepare.set(started.elapsed());
 
         let started = Instant::now();
@@ -296,11 +296,7 @@ fn build_tree(nodes: usize, scenario: Scenario) -> (Rc<RefCell<NativeTree>>, Win
     (Rc::new(RefCell::new(tree)), window_id)
 }
 
-fn set_animation_target(
-    tree: &Rc<RefCell<NativeTree>>,
-    window_id: WindowId,
-    scenario: Scenario,
-) {
+fn set_animation_target(tree: &Rc<RefCell<NativeTree>>, window_id: WindowId, scenario: Scenario) {
     tree.borrow_mut()
         .apply_commands(
             window_id,
@@ -389,12 +385,7 @@ struct StaticScene {
 impl Render for StaticScene {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.renders.set(self.renders.get() + 1);
-        div().children((0..self.nodes).map(|_| {
-            div()
-                .w(px(100.0))
-                .h(px(1.0))
-                .bg(rgb(0x336699))
-        }))
+        div().children((0..self.nodes).map(|_| div().w(px(100.0)).h(px(1.0)).bg(rgb(0x336699))))
     }
 }
 
@@ -459,9 +450,9 @@ struct ProfiledReplayView {
 
 impl Render for ProfiledReplayView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let inner = self.inner.get_or_insert_with(|| {
-            replay_root(self.nodes, self.static_renders.clone(), cx)
-        });
+        let inner = self
+            .inner
+            .get_or_insert_with(|| replay_root(self.nodes, self.static_renders.clone(), cx));
         PhaseHarness {
             inner: AnyView::from(inner.clone()).into_any_element(),
             timings: self.timings.clone(),

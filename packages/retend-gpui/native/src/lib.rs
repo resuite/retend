@@ -4,6 +4,7 @@ mod audio;
 #[cfg(all(test, feature = "benchmarks"))]
 mod benchmark;
 mod events;
+mod gradient;
 #[cfg(all(test, feature = "benchmarks"))]
 mod hardening_benchmark;
 #[cfg(target_os = "macos")]

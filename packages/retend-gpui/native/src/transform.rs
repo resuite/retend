@@ -39,7 +39,9 @@ fn length_pair(value: &str) -> Option<[f32; 2]> {
     }
 }
 
-fn angle(value: &str) -> Option<f32> {
+/// A CSS angle, in radians.
+pub(crate) fn angle(value: &str) -> Option<f32> {
+    let value = value.to_ascii_lowercase();
     for (unit, multiplier) in [
         ("deg", std::f32::consts::PI / 180.0),
         ("grad", std::f32::consts::PI / 200.0),
@@ -52,7 +54,7 @@ fn angle(value: &str) -> Option<f32> {
                 .filter(|v| v.is_finite());
         }
     }
-    finite(value).filter(|value| *value == 0.0)
+    finite(&value).filter(|value| *value == 0.0)
 }
 
 fn components(value: &PropertyValue) -> Option<(&str, Option<&str>)> {
@@ -229,7 +231,11 @@ pub fn wrap(inner: AnyElement, style: Option<&NativeStyle>) -> AnyElement {
     {
         return element;
     }
-    Transformed { inner: element, transform }.into_any_element()
+    Transformed {
+        inner: element,
+        transform,
+    }
+    .into_any_element()
 }
 
 pub fn wrap_pointer_events(inner: AnyElement, pointer_events: Option<bool>) -> AnyElement {
@@ -467,7 +473,14 @@ mod tests {
             parse_transform_origin(&text("10px 20px")),
             Some(TransformOrigin([10.0, 0.0, 20.0, 0.0]))
         );
-        for value in ["left right", "top bottom", "10px 20px 30px", "auto", "", "none"] {
+        for value in [
+            "left right",
+            "top bottom",
+            "10px 20px 30px",
+            "auto",
+            "",
+            "none",
+        ] {
             assert_eq!(parse_transform_origin(&text(value)), None, "{value}");
         }
     }

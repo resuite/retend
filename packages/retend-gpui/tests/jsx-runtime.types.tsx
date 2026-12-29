@@ -27,6 +27,12 @@ function jsxTypingProbe() {
         transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
         boxShadow: '0 1px 2px #0000000d',
         focused: { borderColor: '#000000', boxShadow: 'none' },
+        backgroundImage: 'linear-gradient(#ff7a1a, #f05a00 52%, #d94a00)',
+        focusVisible: {
+          outlineWidth: 2,
+          outlineColor: '#0b0b0b',
+          outlineOffset: 2,
+        },
       }}
     />
   );

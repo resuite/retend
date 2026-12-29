@@ -17,7 +17,8 @@
     "Hover": 1,
     "Active": 2,
     "Focused": 3,
-    "Placeholder": 4
+    "Placeholder": 4,
+    "FocusVisible": 5
   },
   "elementKinds": {
     "Root": 1,
@@ -125,7 +126,11 @@
     "Muted": 88,
     "Volume": 89,
     "UserSelect": 90,
-    "BoxShadow": 91
+    "BoxShadow": 91,
+    "BackgroundImage": 92,
+    "OutlineWidth": 93,
+    "OutlineColor": 94,
+    "OutlineOffset": 95
   },
   "nativeEvents": {
     "Click": 1,

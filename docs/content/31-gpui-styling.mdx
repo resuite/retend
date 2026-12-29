@@ -87,12 +87,26 @@ The whole `style` object can also be a Cell. Each new style value replaces the p
 | Property          | Values |
 | ----------------- | ------ |
 | `backgroundColor` | color  |
+| `backgroundImage` | string |
 | `color`           | color  |
 | `opacity`         | number |
 | `borderWidth`     | number |
 | `borderColor`     | color  |
 | `borderRadius`    | number |
 | `boxShadow`       | string |
+| `outlineWidth`    | number |
+| `outlineColor`    | color  |
+| `outlineOffset`   | number |
+
+`backgroundImage` takes a `linear-gradient()` with the same text as CSS, painted over `backgroundColor`. It accepts two to four colors, positions in `%`, and a direction written as an angle or as `to top`, `to right`, `to bottom`, or `to left`. `'none'` removes it.
+
+```tsx
+<div
+  style={{
+    backgroundImage: 'linear-gradient(#ff7a1a, #f05a00 52%, #d94a00)',
+  }}
+/>
+```
 
 `boxShadow` takes the same text as `box-shadow` in CSS, including `inset` and several shadows separated by commas. The first shadow is on top. `'none'` removes the shadow, for example in a pseudo-state.
 
@@ -107,7 +121,11 @@ The whole `style` object can also be a Cell. Each new style value replaces the p
 </button>
 ```
 
-Lengths are in `px`, or `0`. Every shadow needs a color, written as a hex string or a named color. Shadows cannot be animated with transitions.
+Lengths are in `px`, or `0`. Every shadow needs a color, written as a hex string or a named color. Shadows, gradients, and outlines change at once, because transitions do not apply to them.
+
+If the text of `boxShadow` or `backgroundImage` cannot be used, the element gets no shadow or gradient, and a warning in the terminal shows the text.
+
+An outline is a line around the element that takes no layout space. It is drawn when both `outlineWidth` and `outlineColor` are set. `outlineOffset` adds a gap, or moves the outline inside the element when negative.
 
 ### Text
 
@@ -138,7 +156,7 @@ Transforms use individual `scale`, `rotate`, `translate`, `skew`, and `transform
 
 ## Pseudo-States
 
-Pseudo-state objects apply extra declarations while an element is hovered, focused, or pressed:
+Pseudo-state objects apply extra declarations while an element is hovered, focused, focus-visible, or pressed:
 
 ```tsx
 <button
@@ -146,6 +164,7 @@ Pseudo-state objects apply extra declarations while an element is hovered, focus
     backgroundColor: '#ffffff',
     hover: { backgroundColor: '#f1f5f9' },
     focused: { borderColor: '#6366f1' },
+    focusVisible: { outlineWidth: 2, outlineColor: '#0b0b0b' },
     active: { opacity: 0.8 },
   }}
 >
@@ -153,13 +172,16 @@ Pseudo-state objects apply extra declarations while an element is hovered, focus
 </button>
 ```
 
-| Key       | Applies while                    |
-| --------- | -------------------------------- |
-| `hover`   | The pointer is over the element. |
-| `focused` | The element has focus.           |
-| `active`  | The element is being pressed.    |
+| Key            | Applies while                                                 |
+| -------------- | ------------------------------------------------------------- |
+| `hover`        | The pointer is over the element.                              |
+| `focused`      | The element has focus.                                        |
+| `focusVisible` | The element has keyboard focus, or is a focused text control. |
+| `active`       | The element is being pressed.                                 |
 
-These three interaction states accept the same declarations as the base style, except that they cannot nest further. `placeholder` is a pseudo-element style for `input` and `textarea`; currently it accepts `color` to style empty-control hint text:
+`focusVisible` behaves like CSS `:focus-visible`. Clicking an element gives it `focused` but not `focusVisible`; reaching it with the keyboard, or pressing a key while it has focus, gives it both, until focus moves away. `input` and `textarea` match `focusVisible` whenever they have focus, however they got it. When more than one state applies, `active` wins over `focusVisible`, which wins over `focused`, which wins over `hover`.
+
+These interaction states accept the same declarations as the base style, except that they cannot nest further. `placeholder` is a pseudo-element style for `input` and `textarea`; currently it accepts `color` to style empty-control hint text:
 
 ```tsx
 <input placeholder="Email" style={{ placeholder: { color: '#94a3b8' } }} />

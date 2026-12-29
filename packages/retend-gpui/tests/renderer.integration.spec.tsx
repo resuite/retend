@@ -843,6 +843,35 @@ describe('Retend GPUI renderer on the Retend-owned native bridge', () => {
     expect(debugTree(renderer).poisoned).toBe(false);
   });
 
+  it('publishes backgroundImage and outline styles through the native protocol', () => {
+    const renderer = createRenderer();
+    const target = renderer.createContainer('button');
+    const setStyle = vi.spyOn(renderer.host, 'setStyle');
+    const setPseudoStyle = vi.spyOn(renderer.host, 'setPseudoStyle');
+    renderer.setProperty(target, 'style', {
+      backgroundImage: 'linear-gradient(#ff7a1a, #d94a00)',
+      focusVisible: {
+        outlineWidth: 2,
+        outlineColor: 'black',
+        outlineOffset: 1,
+      },
+    });
+    renderer.flush();
+    expect(setStyle).toHaveBeenLastCalledWith(target.id, [
+      [PropertyId.BackgroundImage, 'linear-gradient(#ff7a1a, #d94a00)'],
+    ]);
+    expect(setPseudoStyle).toHaveBeenLastCalledWith(
+      target.id,
+      StyleState.FocusVisible,
+      [
+        [PropertyId.OutlineWidth, 2],
+        [PropertyId.OutlineColor, 'black'],
+        [PropertyId.OutlineOffset, 1],
+      ]
+    );
+    expect(debugTree(renderer).poisoned).toBe(false);
+  });
+
   it('serializes cursor and pointer targeting in reactive and pseudo styles', () => {
     const renderer = createRenderer();
     const element = renderer.createContainer('div');
@@ -936,6 +965,7 @@ describe('Retend GPUI renderer on the Retend-owned native bridge', () => {
             transitionDuration: '120ms',
           },
           focused: { opacity: 0.9 },
+          focusVisible: { opacity: 0.6 },
           active: { opacity: 0.3 },
         }}
       />
@@ -951,6 +981,11 @@ describe('Retend GPUI renderer on the Retend-owned native bridge', () => {
     expect(setPseudoStyle).toHaveBeenCalledWith(target.id, StyleState.Focused, [
       [PropertyId.Opacity, 0.9],
     ]);
+    expect(setPseudoStyle).toHaveBeenCalledWith(
+      target.id,
+      StyleState.FocusVisible,
+      [[PropertyId.Opacity, 0.6]]
+    );
     expect(setPseudoStyle).toHaveBeenCalledWith(target.id, StyleState.Active, [
       [PropertyId.Opacity, 0.3],
     ]);
