@@ -356,21 +356,36 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
 }
 
-fn emit_text_event(window_id: WindowId, id: NodeId, event: NativeEventId, value: String) {
+fn emit_text_event(
+    window_id: WindowId,
+    id: NodeId,
+    event: NativeEventId,
+    value: String,
+    value_revision: u64,
+) {
     #[cfg(test)]
     TEST_TEXT_EVENTS.with(|events| {
         events
             .borrow_mut()
             .push((window_id, id, event, value.clone()))
     });
-    if crate::runtime()
-        .lock()
-        .is_ok_and(|tree| tree.has_subscription_in_path(window_id, id, event))
-    {
-        events::emit(
-            window_id,
-            events::NativeEventPayload::text(event, id, value),
-        );
+    let is_input = event == NativeEventId::Input;
+    let subscribed = crate::runtime().lock().is_ok_and(|mut tree| {
+        let subscribed = tree.has_subscription_in_path(window_id, id, event);
+        if is_input && !subscribed {
+            // JS does not hear of this text, so what it last heard is out of date.
+            tree.report_text(id, None, value_revision);
+        }
+        subscribed
+    });
+    if !subscribed {
+        return;
+    }
+    let payload = events::NativeEventPayload::text(event, id, value);
+    if is_input {
+        events::emit_input(window_id, payload, value_revision);
+    } else {
+        events::emit(window_id, payload);
     }
 }
 
@@ -1262,8 +1277,9 @@ fn subscribe_text_control_events<T: 'static, M: InputModeKind + 'static>(
             NativeEventId::Change
         };
         let value = control.last_value.clone();
+        let value_revision = control.value_revision;
         drop(state);
-        emit_text_event(window_id, id, event, value);
+        emit_text_event(window_id, id, event, value, value_revision);
     })
 }
 

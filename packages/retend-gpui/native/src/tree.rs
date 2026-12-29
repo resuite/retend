@@ -464,6 +464,8 @@ pub enum NodeData {
         kind: TextControlKind,
         value: String,
         value_revision: u64,
+        /// What JS was last told the user typed, until JS sets something else.
+        reported: Option<String>,
         placeholder: String,
         min_rows: Option<u32>,
         max_rows: Option<u32>,
@@ -583,6 +585,7 @@ impl NativeNode {
                 min_rows,
                 max_rows,
                 options,
+                ..
             } => Some(TextControlConfig {
                 kind: *kind,
                 value: value.into(),
@@ -1143,6 +1146,22 @@ impl NativeTree {
         self.subscription_mask_in_path(window_id, target_id) & event_bit(event) != 0
     }
 
+    /// Records the text of an `input` event as JS receives it. `typed_into` is
+    /// the value revision that the user edited: when JS has set another value
+    /// since, the text is out of date, and setting it again is a real change.
+    pub fn report_text(&mut self, id: NodeId, text: Option<&str>, typed_into: u64) {
+        if let Some(NodeData::TextControl {
+            value_revision,
+            reported,
+            ..
+        }) = self.nodes.get_mut(&id).map(|node| &mut node.data)
+        {
+            *reported = text
+                .filter(|_| *value_revision == typed_into)
+                .map(str::to_owned);
+        }
+    }
+
     fn validated_node(
         &self,
         window_id: WindowId,
@@ -1476,6 +1495,7 @@ impl NativeTree {
                         },
                         value: String::new(),
                         value_revision: 0,
+                        reported: None,
                         placeholder: String::new(),
                         min_rows: None,
                         max_rows: None,
@@ -1613,6 +1633,7 @@ impl NativeTree {
                         NodeData::TextControl {
                             value: current,
                             value_revision,
+                            reported,
                             ..
                         },
                     ) => {
@@ -1622,6 +1643,13 @@ impl NativeTree {
                             "Text-control value must be a string or null.",
                         )?
                         .unwrap_or_default();
+                        // A controlled field sets the text it was just told
+                        // about. That says nothing new, and by now the user can
+                        // have typed more, which it must not replace.
+                        if reported.as_ref() == Some(&value) {
+                            *current = value;
+                            return Ok(());
+                        }
                         let next_revision = value_revision.checked_add(1).ok_or_else(|| {
                             BridgeFailure::command(
                                 index,
@@ -1631,6 +1659,7 @@ impl NativeTree {
                         })?;
                         *current = value;
                         *value_revision = next_revision;
+                        *reported = None;
                         Ok(())
                     }
                     (PropertyId::Placeholder, NodeData::TextControl { placeholder, .. }) => {

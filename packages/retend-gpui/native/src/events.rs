@@ -334,6 +334,8 @@ type PendingEvents = Mutex<HashMap<ContinuousKey, NativeEventPayload>>;
 
 enum EventDelivery {
     Discrete(NativeEventPayload),
+    /// An `input` event, with the value revision that the user edited.
+    Input(NativeEventPayload, u64),
     Continuous {
         pending: Arc<PendingEvents>,
         key: ContinuousKey,
@@ -347,6 +349,13 @@ impl EventDelivery {
     fn into_payload(self) -> Result<NativeTransportPayload> {
         match self {
             Self::Discrete(event) => Ok(NativeTransportPayload::event(event)),
+            Self::Input(event, typed_into) => {
+                // This runs on the JS thread, right before the listeners do.
+                if let Ok(mut tree) = crate::runtime().lock() {
+                    tree.report_text(event.target_id, event.value.as_deref(), typed_into);
+                }
+                Ok(NativeTransportPayload::event(event))
+            }
             Self::Continuous { pending, key } => {
                 let event = pending
                     .lock()
@@ -459,6 +468,20 @@ impl EventTransport {
                 .call(delivery, ThreadsafeFunctionCallMode::NonBlocking)
         }) {
             eprintln!("[retend-gpui] {error}");
+        }
+    }
+
+    fn emit_input(&self, payload: NativeEventPayload, typed_into: u64) {
+        let Ok(mut queue) = self.queue.lock() else {
+            return;
+        };
+        queue.continuous = None;
+        let status = self.callback.call(
+            EventDelivery::Input(payload, typed_into),
+            ThreadsafeFunctionCallMode::NonBlocking,
+        );
+        if status != Status::Ok {
+            eprintln!("[retend-gpui] failed to enqueue a native input event: {status}");
         }
     }
 
@@ -603,6 +626,15 @@ pub fn emit(window_id: WindowId, payload: NativeEventPayload) {
     TEST_EMITTED_EVENTS.with(|events| events.borrow_mut().push((window_id, payload.clone())));
     if let Some(transport) = transport(window_id) {
         transport.emit(payload);
+    }
+}
+
+/// Emits an `input` event. `typed_into` is the value revision that the user edited.
+pub fn emit_input(window_id: WindowId, payload: NativeEventPayload, typed_into: u64) {
+    #[cfg(test)]
+    TEST_EMITTED_EVENTS.with(|events| events.borrow_mut().push((window_id, payload.clone())));
+    if let Some(transport) = transport(window_id) {
+        transport.emit_input(payload, typed_into);
     }
 }
 

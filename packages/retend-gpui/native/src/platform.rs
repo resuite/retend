@@ -1692,6 +1692,84 @@ mod tests {
         );
     }
 
+    /// JS hears of an edit later than it happens, so a controlled field can set
+    /// its text back when the user has already typed more.
+    #[gpui::test]
+    fn late_controlled_value_keeps_newer_typing(cx: &mut TestAppContext) {
+        cx.update(crate::render::init);
+        for kind in [ElementKind::Input, ElementKind::Textarea] {
+            let (tree, window_id) = text_control_tree(kind, Some(""));
+            let runtime_state = RuntimeStateRegistry::default();
+            let window = cx.add_window({
+                let tree = tree.clone();
+                let runtime_state = runtime_state.clone();
+                move |_, _| FocusTreeView {
+                    tree,
+                    runtime_state,
+                    window_id,
+                }
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                window.activate_window();
+                window.draw(cx).clear(cx);
+                runtime_state.focus_handle(2).unwrap().focus(window, cx);
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+            let revision = || {
+                tree.borrow()
+                    .text_control_config(window_id, 2)
+                    .unwrap()
+                    .value_revision
+            };
+            let hear = |text: &str, typed_into| {
+                tree.borrow_mut().report_text(2, Some(text), typed_into);
+            };
+            let set = |text: &str, cx: &mut TestAppContext| {
+                tree.borrow_mut()
+                    .apply_commands(
+                        window_id,
+                        vec![Command::SetProperty {
+                            id: 2,
+                            property: PropertyId::Value,
+                            value: PropertyValue::String(text.into()),
+                        }],
+                    )
+                    .unwrap();
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                })
+                .unwrap();
+                runtime_state.typed_text(2).unwrap()
+            };
+
+            // Two letters are in before JS answers the first one.
+            cx.simulate_input(window.into(), "h");
+            cx.simulate_input(window.into(), "e");
+            hear("h", revision());
+            assert_eq!(set("h", cx), "he");
+            cx.simulate_input(window.into(), "y");
+            hear("he", revision());
+            assert_eq!(set("he", cx), "hey");
+            hear("hey", revision());
+            assert_eq!(set("hey", cx), "hey");
+
+            // Any other value replaces the text, also one from before.
+            assert_eq!(set("he", cx), "he");
+            assert_eq!(set("hey", cx), "hey");
+            assert_eq!(set("", cx), "");
+
+            // JS clears the field while a letter is on its way, then sets the
+            // letter: the field shows what JS holds.
+            cx.simulate_input(window.into(), "a");
+            let typed_into = revision();
+            assert_eq!(set("b", cx), "b");
+            hear("a", typed_into);
+            assert_eq!(set("a", cx), "a");
+        }
+    }
+
     #[gpui::test]
     fn identical_controlled_input_write_preserves_selection_and_composition(
         cx: &mut TestAppContext,
