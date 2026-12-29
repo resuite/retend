@@ -690,6 +690,9 @@ pub struct WindowState {
     presented_paths: RefCell<HashMap<NodeId, Option<u32>>>,
     pub pending_detached: HashSet<NodeId>,
     pub mousedownoutside_subscribers: HashSet<NodeId>,
+    /// The nodes under the press being dispatched, until `mousedownoutside` is
+    /// reported for it.
+    pressed_nodes: Option<Vec<NodeId>>,
     active_nodes: HashSet<NodeId>,
     focused_node: Option<NodeId>,
     /// Whether `focused_node` matches `focusVisible` while the window is active.
@@ -739,6 +742,7 @@ impl NativeTree {
                 presented_paths: RefCell::default(),
                 pending_detached: HashSet::new(),
                 mousedownoutside_subscribers: HashSet::new(),
+                pressed_nodes: None,
                 active_nodes: HashSet::new(),
                 focused_node: None,
                 focus_visible: false,
@@ -768,6 +772,7 @@ impl NativeTree {
         window.presented_paths.get_mut().clear();
         window.pending_detached.clear();
         window.mousedownoutside_subscribers.clear();
+        window.pressed_nodes = None;
         window.active_nodes.clear();
         window.focused_node = None;
         window.audio_ids.clear();
@@ -1280,26 +1285,54 @@ impl NativeTree {
             .is_some_and(|window| !window.mousedownoutside_subscribers.is_empty())
     }
 
-    pub fn outside_subscribers(&self, window_id: WindowId, target_id: NodeId) -> Vec<NodeId> {
+    /// Starts collecting the nodes under a press.
+    pub fn begin_press(&mut self, window_id: WindowId) {
+        if let Some(window) = self.windows.get_mut(&window_id) {
+            let is_observed = !window.mousedownoutside_subscribers.is_empty();
+            window.pressed_nodes = is_observed.then(Vec::new);
+        }
+    }
+
+    pub fn add_pressed_node(&mut self, window_id: WindowId, id: NodeId) {
+        let window = self.windows.get_mut(&window_id);
+        if let Some(pressed) = window.and_then(|window| window.pressed_nodes.as_mut()) {
+            pressed.push(id);
+        }
+    }
+
+    /// The nodes to report the current press to as `mousedownoutside`, once.
+    pub fn take_outside_subscribers(&mut self, window_id: WindowId) -> Vec<NodeId> {
+        let window = self.windows.get_mut(&window_id);
+        window
+            .and_then(|window| window.pressed_nodes.take())
+            .map(|pressed| self.outside_subscribers(window_id, &pressed))
+            .unwrap_or_default()
+    }
+
+    fn outside_subscribers(&self, window_id: WindowId, pressed: &[NodeId]) -> Vec<NodeId> {
         // A press on a disabled control is swallowed, so it is not a press
         // outside anything either.
-        if !self.is_presented(window_id, target_id)
-            || self.is_inside_disabled_control(window_id, target_id)
+        if pressed
+            .iter()
+            .any(|id| self.is_inside_disabled_control(window_id, *id))
         {
             return Vec::new();
         }
         let Some(window) = self.windows.get(&window_id) else {
             return Vec::new();
         };
-        let target_path: HashSet<_> = std::iter::successors(Some(target_id), |id| {
-            self.nodes.get(id).and_then(|node| node.parent)
-        })
-        .collect();
+        let mut inside = HashSet::new();
+        for &id in pressed {
+            let mut next = Some(id);
+            while let Some(id) = next.filter(|id| inside.insert(*id)) {
+                next = self.nodes.get(&id).and_then(|node| node.parent);
+            }
+        }
         let mut subscribers: Vec<_> = window
             .mousedownoutside_subscribers
             .iter()
             .copied()
-            .filter(|id| self.is_presented(window_id, *id) && !target_path.contains(id))
+            .filter(|id| self.is_presented(window_id, *id) && !inside.contains(id))
             .collect();
         subscribers.sort_unstable();
         subscribers
@@ -2582,9 +2615,9 @@ mod tests {
         assert!(tree.is_presented(window, 3));
         assert!(tree.has_subscription_in_path(window, 3, NativeEventId::Click));
         assert!(tree.has_mousedownoutside_subscribers(window));
-        assert_eq!(tree.outside_subscribers(window, 3), vec![4]);
-        assert_eq!(tree.outside_subscribers(window, 2), vec![3, 4]);
-        assert_eq!(tree.outside_subscribers(window, 4), vec![2, 3]);
+        assert_eq!(tree.outside_subscribers(window, &[3]), vec![4]);
+        assert_eq!(tree.outside_subscribers(window, &[2]), vec![3, 4]);
+        assert_eq!(tree.outside_subscribers(window, &[4]), vec![2, 3]);
 
         tree.apply_commands(
             window,
@@ -2605,7 +2638,7 @@ mod tests {
         )
         .unwrap();
         assert!(!tree.is_presented(window, 3));
-        assert!(tree.outside_subscribers(window, 3).is_empty());
+        assert_eq!(tree.outside_subscribers(window, &[]), vec![4]);
         tree.settle(window).unwrap();
 
         tree.apply_commands(

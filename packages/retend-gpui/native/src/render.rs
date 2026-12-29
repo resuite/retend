@@ -132,14 +132,13 @@ fn emit_mouse_down(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (subscriptions, outside, changed) = crate::runtime()
+    let (subscriptions, changed) = crate::runtime()
         .lock()
         .map(|mut tree| {
             let changed =
                 event.button == MouseButton::Left && tree.press_node(window_id, target_id);
             (
                 tree.subscription_mask_in_path(window_id, target_id),
-                tree.outside_subscribers(window_id, target_id),
                 changed,
             )
         })
@@ -165,14 +164,9 @@ fn emit_mouse_down(
             ),
         );
     }
-    for id in &outside {
-        events::emit(
-            window_id,
-            events::in_window(
-                events::mouse_down(NativeEventId::MouseDownOutside, *id, event),
-                window,
-            ),
-        );
+    if subscribed || context_menu {
+        emit_mouse_down_outside(window_id, event, window);
+        cx.stop_propagation();
     }
     if context_menu {
         events::emit(
@@ -183,8 +177,23 @@ fn emit_mouse_down(
             ),
         );
     }
-    if subscribed || !outside.is_empty() || context_menu {
-        cx.stop_propagation();
+}
+
+/// Reports a press to the elements that it is outside of. Runs when an element
+/// takes the press, or after every element has let it pass.
+fn emit_mouse_down_outside(window_id: WindowId, event: &MouseDownEvent, window: &Window) {
+    let outside = crate::runtime()
+        .lock()
+        .map(|mut tree| tree.take_outside_subscribers(window_id))
+        .unwrap_or_default();
+    for id in outside {
+        events::emit(
+            window_id,
+            events::in_window(
+                events::mouse_down(NativeEventId::MouseDownOutside, id, event),
+                window,
+            ),
+        );
     }
 }
 
@@ -226,10 +235,10 @@ fn emit_click(
     window_id: WindowId,
     target_id: NodeId,
     event: &ClickEvent,
-    window: &Window,
+    window: &mut Window,
     cx: &mut App,
 ) {
-    let payload = |kind| {
+    let payload = |kind, window: &Window| {
         let payload = events::click(kind, target_id, event);
         if matches!(event, ClickEvent::Keyboard(_)) {
             payload
@@ -244,15 +253,21 @@ fn emit_click(
     let click = subscriptions & event_bit(NativeEventId::Click) != 0;
     let double_click =
         event.click_count() == 2 && subscriptions & event_bit(NativeEventId::DblClick) != 0;
+    if !click && !double_click {
+        return;
+    }
+    // GPUI reports the click first, and stopping it here keeps the release from
+    // the listeners that would report it.
+    if let ClickEvent::Mouse(event) = event {
+        emit_mouse_up(window_id, target_id, &event.up, window, cx);
+    }
     if click {
-        events::emit(window_id, payload(NativeEventId::Click));
+        events::emit(window_id, payload(NativeEventId::Click, window));
     }
     if double_click {
-        events::emit(window_id, payload(NativeEventId::DblClick));
+        events::emit(window_id, payload(NativeEventId::DblClick, window));
     }
-    if click || double_click {
-        cx.stop_propagation();
-    }
+    cx.stop_propagation();
 }
 
 fn emit_aux_click(
@@ -447,7 +462,14 @@ fn with_native_events<T: StatefulInteractiveElement>(
     if let Some(scroll) = runtime.scroll_handle(id) {
         element = element.track_scroll(&scroll);
     }
-    if interest.has(NativeEventId::MouseDown) || interest.outside_mouse_down {
+    if interest.outside_mouse_down {
+        element = element.capture_any_mouse_down(move |_, _, _| {
+            if let Ok(mut tree) = crate::runtime().lock() {
+                tree.add_pressed_node(window_id, id);
+            }
+        });
+    }
+    if interest.has(NativeEventId::MouseDown) {
         with_mouse_buttons!(element, on_mouse_down, emit_mouse_down, window_id, id);
     } else {
         if pseudo.active {
@@ -891,6 +913,16 @@ impl Element for FrameEnd {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let window_id = self.window_id;
+        // Before the content, so that it runs first in the capture phase and
+        // last in the bubble phase.
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
+            if phase == DispatchPhase::Bubble {
+                emit_mouse_down_outside(window_id, event, window);
+            } else if let Ok(mut tree) = crate::runtime().lock() {
+                tree.begin_press(window_id);
+            }
+        });
         self.inner.paint(window, cx);
         // Register after the content: GPUI dispatches bubble-phase mouse
         // listeners in reverse order, so selectable children may claim
@@ -4114,6 +4146,97 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_click_comes_after_the_release_that_makes_it(cx: &mut TestAppContext) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(4, Ordering::Relaxed);
+        let (outer, handle) = (root_id + 1, root_id + 2);
+        let (window_id, _, cx) = open_global_window(
+            cx,
+            root_id,
+            vec![
+                container(outer),
+                absolute_box(outer, 20.0, 20.0, 200.0),
+                subscribe(outer, NativeEventId::Click),
+                container(handle),
+                absolute_box(handle, 10.0, 10.0, 60.0),
+                subscribe(handle, NativeEventId::MouseUp),
+                insert(outer, handle),
+                insert(root_id, outer),
+            ],
+        );
+        cx.simulate_click(point(px(50.0), px(50.0)), Modifiers::default());
+        finish_test_frames(cx);
+        assert_eq!(
+            emitted(&[NativeEventId::MouseUp, NativeEventId::Click]),
+            [
+                (NativeEventId::MouseUp, handle),
+                (NativeEventId::Click, handle)
+            ]
+        );
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
+    fn see_through_layers_leave_presses_to_what_is_behind(cx: &mut TestAppContext) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
+        let [behind, popup, option, cover] =
+            std::array::from_fn(|offset| root_id + 1 + offset as NodeId);
+        let kinds = [
+            NativeEventId::MouseDown,
+            NativeEventId::MouseDownOutside,
+            NativeEventId::Click,
+        ];
+        let (window_id, _, cx) = open_global_window(
+            cx,
+            root_id,
+            vec![
+                create(behind, ElementKind::Button),
+                absolute_box(behind, 20.0, 20.0, 60.0),
+                subscribe(behind, NativeEventId::Click),
+                container(popup),
+                absolute_box(popup, 100.0, 100.0, 100.0),
+                subscribe(popup, NativeEventId::MouseDownOutside),
+                create(option, ElementKind::Button),
+                absolute_box(option, 10.0, 10.0, 60.0),
+                subscribe(option, NativeEventId::MouseDown),
+                subscribe(option, NativeEventId::Click),
+                // In front of everything, as the layer that holds toasts is.
+                container(cover),
+                absolute_box(cover, 0.0, 0.0, 600.0),
+                insert(popup, option),
+                insert(root_id, behind),
+                insert(root_id, popup),
+                insert(root_id, cover),
+            ],
+        );
+        let click = |cx: &mut gpui::VisualTestContext, x: f32, y: f32| {
+            cx.simulate_click(point(px(x), px(y)), Modifiers::default());
+            finish_test_frames(cx);
+            emitted(&kinds)
+        };
+        // On the option, on the popup around it, on the button and on nothing.
+        assert_eq!(
+            click(cx, 140.0, 140.0),
+            [
+                (NativeEventId::MouseDown, option),
+                (NativeEventId::Click, option)
+            ]
+        );
+        assert_eq!(click(cx, 190.0, 190.0), []);
+        assert_eq!(
+            click(cx, 50.0, 50.0),
+            [
+                (NativeEventId::MouseDownOutside, popup),
+                (NativeEventId::Click, behind)
+            ]
+        );
+        assert_eq!(
+            click(cx, 400.0, 400.0),
+            [(NativeEventId::MouseDownOutside, popup)]
+        );
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
     fn right_click_reopens_context_menu_while_outside_listener_is_active(cx: &mut TestAppContext) {
         let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(8, Ordering::Relaxed);
         let target_id = root_id + 1;
@@ -4501,6 +4624,49 @@ mod tests {
         assert_eq!(focused_node(cx, &runtime_state), Some(inner));
         update_window(cx, window_id, vec![remove(inner)]);
         assert_eq!(focused_node(cx, &runtime_state), Some(opener));
+
+        close_global_window(window_id);
+    }
+
+    #[gpui::test]
+    fn closing_a_modal_with_the_keyboard_shows_the_focus_it_gives_back(cx: &mut TestAppContext) {
+        let root_id = NEXT_GLOBAL_TEST_ROOT.fetch_add(4, Ordering::Relaxed);
+        let [opener, modal, first] = std::array::from_fn(|offset| root_id + 1 + offset as NodeId);
+        let width = |value| vec![(PropertyId::Width, PropertyValue::Number(value))];
+        let (window_id, runtime_state, cx) = open_global_window(
+            cx,
+            root_id,
+            vec![
+                create(opener, ElementKind::Button),
+                set_style(opener, width(20.0)),
+                Command::SetPseudoStyle {
+                    id: opener,
+                    state: StyleState::FocusVisible,
+                    properties: width(40.0),
+                },
+                insert(root_id, opener),
+                create(modal, ElementKind::Anchored),
+                set_property(
+                    modal,
+                    PropertyId::AnchoredModal,
+                    PropertyValue::Boolean(true),
+                ),
+                create(first, ElementKind::Button),
+                insert(modal, first),
+            ],
+        );
+        cx.update(|window, _| window.activate_window());
+        focus_node(cx, &runtime_state, opener);
+        update_window(cx, window_id, vec![insert(root_id, modal)]);
+        cx.simulate_keystrokes("escape");
+
+        let close = Command::RemoveChild {
+            parent_id: root_id,
+            child_id: modal,
+        };
+        update_window(cx, window_id, vec![close]);
+        assert_eq!(focused_node(cx, &runtime_state), Some(opener));
+        assert_eq!(node_bounds(cx, opener).size.width, px(40.0));
 
         close_global_window(window_id);
     }

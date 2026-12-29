@@ -110,13 +110,7 @@ pub(crate) fn prepare_frame<T: 'static>(
 ) -> u64 {
     // GPUI reports focus changes only after painting, too late for this
     // frame's styles, so the tree takes focus from the window up front.
-    let focused_node = runtime_state.focused_node(tree.focused_node(window_id), window, cx);
-    tree.sync_focus(
-        window_id,
-        focused_node,
-        window.is_window_active(),
-        window.last_input_was_keyboard(),
-    );
+    sync_focus(tree, runtime_state, window_id, window, cx);
     let generation = runtime_state.begin_frame(tree, window_id);
     if !runtime_state.needs_preparation(tree, window_id) {
         crate::focus_scope::focus_top_modal_if_needed(runtime_state, window, cx);
@@ -156,7 +150,26 @@ pub(crate) fn prepare_frame<T: 'static>(
         );
     }
     crate::focus_scope::sync_modals(tree, runtime_state, window_id, window, cx);
+    // A modal that closed has moved the focus, and a window that is drawing
+    // ignores requests for another frame.
+    sync_focus(tree, runtime_state, window_id, window, cx);
     generation
+}
+
+fn sync_focus(
+    tree: &mut NativeTree,
+    runtime_state: &RuntimeStateRegistry,
+    window_id: WindowId,
+    window: &Window,
+    cx: &App,
+) {
+    let focused_node = runtime_state.focused_node(tree.focused_node(window_id), window, cx);
+    tree.sync_focus(
+        window_id,
+        focused_node,
+        window.is_window_active(),
+        window.last_input_was_keyboard(),
+    );
 }
 
 pub(crate) enum TextControlOperation {
