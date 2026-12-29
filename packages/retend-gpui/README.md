@@ -273,7 +273,7 @@ retendGpui({
 
 `icon` accepts the same formats as `app.icon`, and `macos.icon` and `windows.icon` override it per platform. `template` lets macOS recolor the icon for light and dark menu bars; it uses only the icon's transparency.
 
-The popover renders the same `entry` component as every window. `useWindow().initialPath` is the popover's `path`, so an application that calls `attachRouter` shows the matching route. It mounts hidden when the application starts and stays mounted, so it opens at once and keeps its state. It hides when it loses the focus, when Escape is pressed, when the icon is clicked again, and on `useWindow().close()`.
+The popover renders the same `entry` component as every window. `useWindow().initialPath` is the popover's `path`, so an application that calls `attachRouter` shows the matching route. It mounts hidden when the application starts and stays mounted, so it opens at once and keeps its state. It hides when it loses the focus, when Escape is pressed, when the icon is clicked again, and on `useWindow().close()`. A component that uses Escape itself, such as to close a dropdown, keeps the popover open by calling `event.preventDefault()` in its `onKeyDown`.
 
 `useTray()` controls the icon from components, event handlers, and the application class, including `init()`:
 

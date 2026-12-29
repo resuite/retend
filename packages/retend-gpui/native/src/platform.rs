@@ -32,7 +32,7 @@ struct RetendRootView {
     /// Content size of a tray popover. `None` for ordinary windows.
     popover_size: Option<(f32, f32)>,
     _window_observers: Option<(Subscription, Subscription, Subscription)>,
-    _dismiss_observer: Option<Subscription>,
+    _escape_observer: Option<Subscription>,
 }
 
 #[cfg(test)]
@@ -588,26 +588,30 @@ where
     )
 }
 
-/// Reports Escape pressed in a popover, whatever in it has the focus.
-fn observe_popover_dismissal<Emit>(
+/// Reports Escape pressed in a popover, whatever in it has the focus. The
+/// report follows the `keydown` that the focused element gets, so JavaScript
+/// knows by then whether a component prevented the default.
+fn observe_popover_escape<Emit>(
     window_id: WindowId,
     window: &Window,
     cx: &mut App,
     emit: Emit,
 ) -> Subscription
 where
-    Emit: Fn(WindowId, crate::events::NativeWindowEventPayload) + 'static,
+    Emit: Fn(WindowId, crate::events::NativeWindowEventPayload) + Clone + 'static,
 {
     let popover = Window::window_handle(window);
-    cx.intercept_keystrokes(move |event, window, _| {
+    // Observing after dispatch is not enough: an element that handles the key
+    // stops its propagation, which skips later observers.
+    cx.intercept_keystrokes(move |event, window, cx| {
         if Window::window_handle(window) == popover
             && event.keystroke.key == "escape"
             && !event.keystroke.modifiers.modified()
         {
-            emit(
-                window_id,
-                crate::events::NativeWindowEventPayload::dismiss(),
-            );
+            let emit = emit.clone();
+            cx.defer(move |_| {
+                emit(window_id, crate::events::NativeWindowEventPayload::escape());
+            });
         }
     })
 }
@@ -692,7 +696,7 @@ fn open_gpui_window(
                     last_window_size: None,
                     popover_size: is_popover.then_some((width, height)),
                     _window_observers: None,
-                    _dismiss_observer: None,
+                    _escape_observer: None,
                 };
                 if let Some(payload) = view.window_size_event(constraints, window) {
                     crate::events::emit_window(window_id, payload);
@@ -712,7 +716,7 @@ fn open_gpui_window(
                     },
                 ));
                 if is_popover {
-                    view._dismiss_observer = Some(observe_popover_dismissal(
+                    view._escape_observer = Some(observe_popover_escape(
                         window_id,
                         window,
                         cx,
@@ -1971,7 +1975,7 @@ mod tests {
                 last_window_size: None,
                 popover_size: None,
                 _window_observers: None,
-                _dismiss_observer: None,
+                _escape_observer: None,
             }
         });
         let (sender, receiver) = mpsc::channel();
@@ -1990,7 +1994,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn escape_dismisses_only_the_popover_that_has_the_keyboard(cx: &mut TestAppContext) {
+    fn escape_is_reported_for_the_popover_that_has_the_keyboard(cx: &mut TestAppContext) {
         cx.update(crate::render::init);
         let (tree, window_id) = input_tree(Some("a"));
         let runtime_state = RuntimeStateRegistry::default();
@@ -2008,24 +2012,26 @@ mod tests {
             runtime_state: RuntimeStateRegistry::default(),
             window_id: other_id,
         });
-        let dismissed = Rc::new(RefCell::new(Vec::new()));
+        let reported = Rc::new(RefCell::new(Vec::new()));
         let _observer = cx
             .update_window(popover.into(), |_, window, cx| {
                 window.draw(cx).clear(cx);
                 runtime_state.focus_handle(2).unwrap().focus(window, cx);
                 window.draw(cx).clear(cx);
-                let dismissed = dismissed.clone();
-                observe_popover_dismissal(window_id, window, cx, move |id, payload| {
-                    dismissed.borrow_mut().push((id, payload.kind));
+                let reported = reported.clone();
+                observe_popover_escape(window_id, window, cx, move |id, payload| {
+                    reported.borrow_mut().push((id, payload.kind));
                 })
             })
             .unwrap();
         let mut press = |window: gpui::AnyWindowHandle, key: &str| {
             cx.update_window(window, |_, window, cx| {
                 window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                // Elements have handled the key by now, and get to go first.
+                assert!(reported.borrow().is_empty());
             })
             .unwrap();
-            dismissed.take()
+            reported.take()
         };
 
         assert!(press(other.into(), "escape").is_empty());
@@ -2034,7 +2040,7 @@ mod tests {
         // A focused text control does not swallow it.
         assert_eq!(
             press(popover.into(), "escape"),
-            vec![(window_id, "dismiss".to_string())]
+            vec![(window_id, "escape".to_string())]
         );
     }
 

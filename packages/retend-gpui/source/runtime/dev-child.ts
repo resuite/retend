@@ -68,9 +68,7 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
   setAssetBase(message.publicDir ?? message.root, message.root);
 
   let popover: RuntimeGpuiWindow | null = null;
-  const tray = message.tray
-    ? new RuntimeGpuiTray(message.tray, () => shutdownIfUnused())
-    : null;
+  let tray = null as RuntimeGpuiTray | null;
 
   const disposeWindow = (window: RuntimeGpuiWindow): boolean => {
     if (!windows.delete(window)) return false;
@@ -141,8 +139,11 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
       message.application,
       'application module must default-export an application class'
     );
-    if (tray) {
-      tray.reset();
+    // A reloaded application gets a new tray, free of the listeners and the
+    // menu that the previous one set.
+    tray?.dispose();
+    if (message.tray) {
+      tray = new RuntimeGpuiTray(message.tray, () => shutdownIfUnused());
       setTray(tray);
     }
     const instance = new Application();
@@ -164,6 +165,9 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
     application = instance;
     setAppContext(initialContext);
     setAppControls({ openWindow, quit: () => void shutdown() });
+    // The icon does not wait for the windows, whose setup can take long.
+    tray?.start();
+    tray?.attachPopover(popover);
   };
 
   let entryFailed = false;
@@ -229,6 +233,8 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
         })
       );
     } catch (error) {
+      // Closing the window while it loads also ends its mount.
+      if (!windows.has(window)) return;
       if (error instanceof NativeRendererFatalError) {
         if (failOnNativeFatal) throw error;
         return;
@@ -450,18 +456,18 @@ async function runApplication(message: DevRuntimeInitMessage): Promise<void> {
       if (entry.ok) await recoverWindow(window, entry.Root, true);
       else showDevelopmentError(entry.error, [window]);
     };
-    await fillWindow(createWindow(message.options));
-
-    if (tray && supportsTray) {
-      if (tray.popoverOptions) {
-        popover = createWindow(
-          { ...tray.popoverOptions, title: message.appName },
-          true
-        );
-        await fillWindow(popover);
-      }
-      if (!shutdownPromise) tray.start(popover);
+    const filled = [fillWindow(createWindow(message.options))];
+    const popoverOptions = tray?.popoverOptions;
+    if (popoverOptions && supportsTray) {
+      popover = createWindow(
+        { ...popoverOptions, title: message.appName },
+        true
+      );
+      filled.push(fillWindow(popover));
+      // Rendering has opened the hidden window. Its setup may still run.
+      tray?.attachPopover(popover);
     }
+    await Promise.all(filled);
 
     sendControl({ channel: 'retend-gpui', type: 'application-ready' });
   } catch (error) {

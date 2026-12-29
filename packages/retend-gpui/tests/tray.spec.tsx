@@ -108,10 +108,13 @@ vi.mock('../source/native/addon', async (importOriginal) => {
 
 import type { CellUpdateError } from 'retend';
 
+import type { GpuiKeyboardEvent } from '../source/events';
 import type { ProductionAppDefinition } from '../source/runtime/production';
+import type { GpuiDivElement } from '../source/tree/nodes';
 
 import { openWindow, quitApp } from '../source/application';
 import { setAssetBase } from '../source/assets';
+import { NativeEventId } from '../source/native/protocol.generated';
 import { startProductionApp } from '../source/runtime/production';
 import { useTray } from '../source/tray';
 import { useWindow } from '../source/window';
@@ -119,9 +122,10 @@ import { tick } from './helpers';
 
 const windows = native.windows as FakeWindow[];
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'retend-gpui-tray-'));
-const icon = path.join(directory, 'TrayIcon.svg');
+const iconFile = path.join(directory, 'TrayIcon.svg');
+const icon = pathToFileURL(iconFile).href;
 const addon = path.join(directory, 'addon.node');
-fs.writeFileSync(icon, '<svg/>');
+fs.writeFileSync(iconFile, '<svg/>');
 fs.writeFileSync(addon, '');
 
 const exit = vi.spyOn(process, 'exit').mockReturnValue(undefined as never);
@@ -209,7 +213,7 @@ describe('tray icon', () => {
     });
 
     expect(native.tray!.options).toEqual({
-      icon: { frames: [icon], duration: 0 },
+      icon: { frames: [iconFile], duration: 0 },
       template: true,
       tooltip: 'From init',
       title: '2',
@@ -254,7 +258,7 @@ describe('tray icon', () => {
     });
     tray.icon.set(icon);
     expect(native.setIcon).toHaveBeenLastCalledWith({
-      frames: [icon],
+      frames: [iconFile],
       duration: 0,
     });
 
@@ -269,7 +273,7 @@ describe('tray icon', () => {
       'Import the image'
     );
     expect(native.setIcon).toHaveBeenLastCalledWith({
-      frames: [icon],
+      frames: [iconFile],
       duration: 0,
     });
   });
@@ -417,6 +421,50 @@ describe('tray popover', () => {
     expect(tray.open.get()).toBe(true);
   });
 
+  it('leaves Escape to a component that prevents its default action', async () => {
+    const target = Cell.source<GpuiDivElement | null>(null);
+    let handled = true;
+    await start({
+      Root() {
+        const ref = useWindow().initialPath === '/chat' ? target : undefined;
+        const handleKeyDown = (event: GpuiKeyboardEvent): void => {
+          if (handled) event.preventDefault();
+        };
+        return <div ref={ref} onKeyDown={handleKeyDown} />;
+      },
+    });
+    const tray = useTray();
+    const pressEscape = (): void => {
+      windows[1].emit({
+        event: {
+          eventId: NativeEventId.KeyDown,
+          targetId: target.get()!.id,
+          timeStamp: 0,
+          key: 'escape',
+          repeat: false,
+          altKey: false,
+          ctrlKey: false,
+          metaKey: false,
+          shiftKey: false,
+        },
+      });
+      windows[1].emit({ window: { kind: 'escape' } });
+    };
+
+    // A dropdown in the popover closes on the first Escape.
+    tray.show();
+    pressEscape();
+    expect(tray.open.get()).toBe(true);
+    // Native closing, as with Alt+F4, does not ask.
+    windows[1].emit({ window: { kind: 'dismiss' } });
+    expect(tray.open.get()).toBe(false);
+
+    tray.show();
+    handled = false;
+    pressEscape();
+    expect(tray.open.get()).toBe(false);
+  });
+
   it('hides on Escape and when a component closes its window', async () => {
     let close!: () => void;
     await start({
@@ -429,7 +477,7 @@ describe('tray popover', () => {
     const tray = useTray();
 
     tray.show();
-    windows[1].emit({ window: { kind: 'dismiss' } });
+    windows[1].emit({ window: { kind: 'escape' } });
     expect(tray.open.get()).toBe(false);
 
     tray.toggle();
@@ -468,6 +516,56 @@ describe('tray popover', () => {
 });
 
 describe('application lifetime with a tray', () => {
+  it('has its icon and popover while the windows still load', async () => {
+    const loaded = Promise.withResolvers<void>();
+    const started = start({
+      init: () => useTray().show(),
+      Root() {
+        onSetup(() => loaded.promise);
+        return <div>root</div>;
+      },
+    });
+    await tick();
+    expect(native.tray).toBeDefined();
+    expect(windows).toHaveLength(2);
+    expect(windows[1].showPopover).toHaveBeenCalledExactlyOnceWith(7);
+
+    // Closing the first window meanwhile does not end the application.
+    await closeNatively(windows[0]);
+    expect(exit).not.toHaveBeenCalled();
+    loaded.resolve();
+    await started;
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it('ends when its first window fails to render', async () => {
+    const error = vi.spyOn(console, 'error').mockReturnValue();
+    await start({
+      Root() {
+        throw new Error('broken');
+      },
+    });
+    expect(native.closeTray).toHaveBeenCalledOnce();
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+    error.mockRestore();
+  });
+
+  it('runs the setup effects of both windows once', async () => {
+    const setups: string[] = [];
+    await start({
+      Root() {
+        const { initialPath } = useWindow();
+        onSetup(async () => {
+          await tick();
+          setups.push(initialPath);
+        });
+        return <div>root</div>;
+      },
+    });
+    expect(setups.toSorted()).toEqual(['/', '/chat']);
+  });
+
   it('outlives its windows while the icon is shown', async () => {
     await start();
     await closeNatively(windows[0]);

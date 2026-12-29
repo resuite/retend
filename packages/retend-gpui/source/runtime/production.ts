@@ -57,7 +57,7 @@ export interface ProductionAppDefinition<Context extends object> {
   iconPath?: string;
   /** Process-wide native system integration options. */
   system?: GpuiSystemOptions;
-  /** Tray icon, named by its file beside the bundled entry. */
+  /** Tray configuration. Its icon is an asset that the entry imports. */
   tray?: GpuiTrayConfig;
   /** Initial window options resolved from the Vite plugin configuration. */
   options: ProductionWindowOptions;
@@ -66,33 +66,10 @@ export interface ProductionAppDefinition<Context extends object> {
 }
 
 /**
- * Locates a packaged file in one of the layouts the packagers produce: beside
- * the bundled entry (`dist/<target>`), beside a Windows executable, or in a
- * macOS app's `Contents/Resources`. The executable-relative layouts cover
+ * Locates the packaged addon in one of the layouts the packagers produce:
+ * beside the bundled entry (`dist/<target>`), beside a Windows executable, or
+ * in a macOS app's `Contents/Resources`. The executable-relative layouts cover
  * single-executable apps, where the entry's own URL is not a file on disk.
- */
-function resolvePackagedFile(
-  besideEntry: string,
-  relativePath: string,
-  description: string
-): string {
-  const executableDir = path.dirname(process.execPath);
-  const candidates = [
-    besideEntry,
-    path.join(executableDir, relativePath),
-    path.join(executableDir, '..', 'Resources', relativePath),
-  ];
-  const found = candidates.find((candidate) => fs.existsSync(candidate));
-  if (!found) {
-    throw new Error(
-      `Retend GPUI could not find the packaged ${description}. Looked in:\n${candidates.join('\n')}`
-    );
-  }
-  return found;
-}
-
-/**
- * Locates the packaged addon.
  *
  * A package without its own addon is broken. Falling back to ordinary package
  * resolution would load whatever addon Node finds instead, which on a
@@ -100,16 +77,19 @@ function resolvePackagedFile(
  */
 function resolveNativeAddonPath(besideEntry: string): string {
   const binaryName = path.basename(besideEntry);
-  return resolvePackagedFile(
+  const executableDir = path.dirname(process.execPath);
+  const candidates = [
     besideEntry,
-    path.join('native', binaryName),
-    `native addon ${binaryName}`
-  );
-}
-
-function resolveTrayIcon(icon: string): string {
-  const besideEntry = fileURLToPath(new URL(icon, import.meta.url));
-  return resolvePackagedFile(besideEntry, icon, `tray icon ${icon}`);
+    path.join(executableDir, 'native', binaryName),
+    path.join(executableDir, '..', 'Resources', 'native', binaryName),
+  ];
+  const found = candidates.find((candidate) => fs.existsSync(candidate));
+  if (!found) {
+    throw new Error(
+      `Retend GPUI could not find the packaged native addon ${binaryName}. Looked in:\n${candidates.join('\n')}`
+    );
+  }
+  return found;
 }
 
 /** Directory holding emitted assets: Resources in an app, else the bundle dir. */
@@ -147,10 +127,7 @@ export async function startProductionApp<Context extends object>(
 
   let popover: RuntimeGpuiWindow | null = null;
   const tray = definition.tray
-    ? new RuntimeGpuiTray(
-        { ...definition.tray, icon: resolveTrayIcon(definition.tray.icon) },
-        () => shutdownIfUnused()
-      )
+    ? new RuntimeGpuiTray(definition.tray, () => shutdownIfUnused())
     : null;
   if (tray) setTray(tray);
 
@@ -270,31 +247,44 @@ export async function startProductionApp<Context extends object>(
   process.once('SIGINT', () => void shutdown());
   process.once('SIGTERM', () => void shutdown());
 
-  const initialWindow = createWindow(definition.options);
-  try {
-    await mountWindow(initialWindow);
-  } catch (error) {
-    // Without its first window the app has nothing to show: close it and
-    // shut down, so the application's cleanup still runs.
-    console.error('[retend-gpui] the first window failed to render:', error);
-    closeWindow(initialWindow, 1);
-    await shutdownPromise;
-    return;
-  }
-
-  if (!tray || !supportsTray) return;
-  if (tray.popoverOptions) {
-    popover = createWindow(
+  /** Mounts the tray's popover. Without it, the application still runs. */
+  const mountPopover = async (): Promise<void> => {
+    if (!tray?.popoverOptions || !supportsTray) return;
+    const window = createWindow(
       { ...tray.popoverOptions, title: definition.appName },
       true
     );
+    popover = window;
+    const mounted = mountWindow(window);
+    // Rendering has opened the hidden window. Its setup effects may still run.
+    tray.attachPopover(window);
     try {
-      await mountWindow(popover);
+      await mounted;
     } catch (error) {
       console.error('[retend-gpui] the tray popover failed to render:', error);
-      closeWindow(popover);
-      popover = null;
+      tray.attachPopover(null);
+      closeWindow(window);
     }
+  };
+
+  // The icon does not wait for the windows, whose setup can take long.
+  tray?.start();
+
+  const initialWindow = createWindow(definition.options);
+  const mounted = mountWindow(initialWindow);
+  const popoverMounted = mountPopover();
+  try {
+    await mounted;
+  } catch (error) {
+    // Closing the window while it loads also ends its mount.
+    if (!windows.has(initialWindow)) return;
+    // Without its first window the app has nothing to show: close it and
+    // shut down, so the application's cleanup still runs. A tray would
+    // otherwise keep the app running.
+    console.error('[retend-gpui] the first window failed to render:', error);
+    closeWindow(initialWindow, 1);
+    await shutdown(1);
+    return;
   }
-  if (!shutdownPromise) tray.start(popover);
+  await popoverMounted;
 }

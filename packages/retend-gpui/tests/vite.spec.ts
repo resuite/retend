@@ -290,17 +290,18 @@ describe('retendGpui Vite plugin', () => {
     });
     const platform = vi.spyOn(process, 'platform', 'get');
     platform.mockReturnValue('darwin');
-    let root = resolvePlugin(plugin);
+    resolvePlugin(plugin);
+    // The same URL that importing the icon gives.
     expect(plugin.api.launch?.tray).toEqual({
-      icon: path.join(root, 'tray.svg'),
+      icon: '/tray.svg',
       tooltip: 'Test',
       template: true,
       popover,
     });
 
     platform.mockReturnValue('win32');
-    root = resolvePlugin(plugin);
-    expect(plugin.api.launch?.tray?.icon).toBe(path.join(root, 'tray.ico'));
+    resolvePlugin(plugin);
+    expect(plugin.api.launch?.tray?.icon).toBe('/tray.ico');
 
     const withoutTray = retendGpui(options());
     resolvePlugin(withoutTray);
@@ -324,55 +325,37 @@ describe('retendGpui Vite plugin', () => {
     ).toThrow('`tray.popover.width`');
   });
 
-  it('copies the tray icon into the production bundle', async () => {
-    const build = async (target: string): Promise<string> => {
+  it('imports the tray icon of the target platform in the production entry', () => {
+    const entry = (target: string): string => {
       const plugin = retendGpui({
         ...options(),
-        app: { ...options().app, icon: undefined },
         target,
         tray: {
-          icon: './tray.png',
-          windows: { icon: './tray.svg' },
+          icon: './tray.icns',
+          windows: { icon: './tray.ico' },
           tooltip: 'Test',
         },
       });
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'retend-gpui-tray-'));
-      temporaryRoots.push(root);
       const config = plugin.config as unknown as (
         config: TestConfigInput,
         env: TestCommandEnv
       ) => unknown;
-      config({ root }, { command: 'build' });
-      const configResolved = plugin.configResolved as (
-        config: ResolvedConfig
-      ) => void;
-      configResolved({ command: 'build', root } as ResolvedConfig);
-      const output = path.join(root, 'dist', target);
-      fs.mkdirSync(output, { recursive: true });
-      const write = (): Promise<void> =>
-        Reflect.apply(plugin.writeBundle as Function, { info: vi.fn() }, [
-          { dir: output },
-          {},
-        ]);
-      if (target === 'win32-x64') {
-        await expect(write()).rejects.toThrow('tray icon not found');
-        fs.writeFileSync(path.join(root, 'tray.svg'), '<svg/>');
-        await write();
-        expect(fs.readFileSync(path.join(output, 'TrayIcon.svg'), 'utf8')).toBe(
-          '<svg/>'
-        );
-      }
+      config({ root: '/app' }, { command: 'build' });
       const load = plugin.load as unknown as (id: string) => string;
       return load('\0virtual:retend-gpui/production-entry');
     };
 
-    expect(await build('win32-x64')).toContain(
-      'tray: {"icon":"TrayIcon.svg","tooltip":"Test"}'
+    expect(entry('win32-x64')).toContain(
+      'import trayIcon from "/tray.ico?url"'
     );
-    expect(await build('darwin-arm64')).toContain(
-      'tray: {"icon":"TrayIcon.png","tooltip":"Test"}'
+    expect(entry('darwin-arm64')).toContain(
+      'import trayIcon from "/tray.icns?url"'
     );
-    expect(await build('linux-x64')).toContain('tray: undefined');
+    expect(entry('darwin-arm64')).toContain(
+      'tray: { ...{"tooltip":"Test"}, icon: trayIcon }'
+    );
+    expect(entry('linux-x64')).toContain('tray: undefined');
+    expect(entry('linux-x64')).not.toContain('trayIcon');
   });
 
   it('packages again on every build, including after a failed attempt', async () => {

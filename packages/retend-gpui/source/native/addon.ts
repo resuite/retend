@@ -127,7 +127,7 @@ export type NativeWindowEventPayload =
       accentColor?: string;
     }
   | { kind: 'accent'; accentColor?: string }
-  | { kind: 'focus' | 'blur' | 'close' | 'reload' | 'dismiss' };
+  | { kind: 'focus' | 'blur' | 'close' | 'reload' | 'dismiss' | 'escape' };
 
 export type NativeTransportPayload =
   | { event: NativeEventPayload; window?: never }

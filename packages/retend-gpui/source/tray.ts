@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Cell, type SourceCell } from 'retend';
 import { getGlobalContext } from 'retend/context';
@@ -8,7 +9,7 @@ import type {
   NativeTrayImage,
 } from './native/addon.js';
 
-import { resolveAssetFile } from './assets.js';
+import { resolveAssetSource } from './assets.js';
 import { loadNativeAddon } from './native/addon.js';
 import { nativeRuntime } from './native/runtime.js';
 import {
@@ -30,7 +31,7 @@ export interface GpuiTrayPopoverOptions {
   height: number;
 }
 
-/** @internal Tray configuration, with the icon resolved to a file. */
+/** @internal Tray configuration, with the icon as an importer would get it. */
 export interface GpuiTrayConfig {
   icon: string;
   /** Text shown when the pointer rests on the icon. */
@@ -121,6 +122,8 @@ export class RuntimeGpuiTray implements GpuiTray {
   #blurredAt = -Infinity;
   /** Whether the press that a click ends found the popover open. */
   #pressedOpen = false;
+  /** Ends the popover's listeners. */
+  #detachPopover = new AbortController();
 
   /** @param onHidden Called when the application hides an icon it had. */
   constructor(config: GpuiTrayConfig, onHidden: () => void) {
@@ -156,13 +159,12 @@ export class RuntimeGpuiTray implements GpuiTray {
   }
 
   /**
-   * @internal Adds the icon to the system tray, with the window to use as its
-   * popover. Everything set before this, as in `Application.init()`, applies
-   * from the start. Does nothing where there is no tray.
+   * @internal Adds the icon to the system tray. Everything set before this, as
+   * in `Application.init()`, applies from the start. Does nothing where there
+   * is no tray.
    */
-  start(popover: RuntimeGpuiWindow | null): void {
+  start(): void {
     if (!supportsTray || this.#native) return;
-    if (popover) this.#attachPopover(popover);
     this.#native = new (loadNativeAddon().NativeTrayBinding)(
       {
         icon: this.#nativeImage(this.icon.peek()),
@@ -179,45 +181,50 @@ export class RuntimeGpuiTray implements GpuiTray {
     if (this.#menu.length > 0) {
       this.#native.setMenu(nativeMenuItems(this.#menu));
     }
-    if (this.open.peek()) this.#showPopover();
-  }
-
-  #attachPopover(window: RuntimeGpuiWindow): void {
-    this.#popover = window;
-    const { host } = window;
-    host.addEventListener('focus', () => {
-      this.#focused = true;
-    });
-    host.addEventListener('blur', () => {
-      // A hidden popover also reports that it is not focused.
-      if (!this.#focused) return;
-      this.#blurredAt = performance.now();
-      this.hide();
-    });
-    host.addEventListener('dismiss', () => this.hide());
-    host.addEventListener('close', () => {
-      this.#popover = null;
-      this.hide();
-    });
   }
 
   /**
-   * @internal Undoes what the application did to the tray, before a reloaded
-   * application sets it up again. The icon and an open popover stay.
+   * @internal Makes a window the tray's popover, or takes it away. A popover
+   * that was asked for before there was a window opens now.
    */
-  reset(): void {
-    this.setMenu([], () => {});
-    this.title.set('');
-    this.tooltip.set(this.#config.tooltip ?? '');
-    this.icon.set(this.#config.icon);
-    this.visible.set(true);
+  attachPopover(window: RuntimeGpuiWindow | null): void {
+    this.#detachPopover.abort();
+    if (!window) {
+      this.hide();
+      this.#popover = null;
+      return;
+    }
+    this.#popover = window;
+    this.#detachPopover = new AbortController();
+    const { signal } = this.#detachPopover;
+    const { host } = window;
+    host.addEventListener(
+      'focus',
+      () => {
+        this.#focused = true;
+      },
+      { signal }
+    );
+    host.addEventListener(
+      'blur',
+      () => {
+        // A hidden popover also reports that it is not focused.
+        if (!this.#focused) return;
+        this.#blurredAt = performance.now();
+        this.hide();
+      },
+      { signal }
+    );
+    host.addEventListener('dismiss', () => this.hide(), { signal });
+    host.addEventListener('close', () => this.attachPopover(null), { signal });
+    if (this.open.peek()) this.#showPopover();
   }
 
   /** @internal Removes the icon from the system tray. */
   dispose(): void {
     const native = this.#native;
+    this.attachPopover(null);
     if (!native) return;
-    this.hide();
     this.#native = null;
     native.close();
     nativeRuntime.release();
@@ -264,8 +271,7 @@ export class RuntimeGpuiTray implements GpuiTray {
 
   #nativeImage(icon: string | GpuiTrayAnimation): NativeTrayImage {
     if (typeof icon === 'string') {
-      const file = icon === this.#config.icon ? icon : resolveTrayIcon(icon);
-      return { frames: [file], duration: 0 };
+      return { frames: [resolveTrayIcon(icon)], duration: 0 };
     }
     const { frames, duration } = icon;
     if (frames.length === 0) {
@@ -301,9 +307,9 @@ export class RuntimeGpuiTray implements GpuiTray {
 }
 
 function resolveTrayIcon(icon: string): string {
-  if (icon.startsWith('file:')) return fileURLToPath(icon);
-  const file = resolveAssetFile(icon);
-  if (!file) {
+  const source = resolveAssetSource(icon);
+  const file = source.startsWith('file:') ? fileURLToPath(source) : null;
+  if (!file || !fs.existsSync(file)) {
     throw new TypeError(
       `Cannot resolve the tray icon ${JSON.stringify(icon)}. Import the image and use the imported value, or use a path under the public directory.`
     );

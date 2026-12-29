@@ -90,6 +90,49 @@ pub(crate) fn selected_id(action: Box<dyn Action>) -> Option<String> {
         .map(|selection| selection.id.clone())
 }
 
+/// Builds an `NSMenu`, autoreleased, that sends `action` to `target`. Entries
+/// are a label and whether it is disabled, or `None` for a separator; an item's
+/// tag is its index among the labeled ones.
+#[cfg(target_os = "macos")]
+pub(crate) unsafe fn build_ns_menu<'a>(
+    entries: impl IntoIterator<Item = Option<(&'a str, bool)>>,
+    target: *const objc::runtime::Object,
+    action: objc::runtime::Sel,
+) -> cocoa::base::id {
+    use cocoa::{
+        base::{id, nil, NO, YES},
+        foundation::NSString,
+    };
+    use objc::{class, msg_send, sel, sel_impl};
+
+    unsafe {
+        let menu: id = msg_send![class!(NSMenu), new];
+        let menu: id = msg_send![menu, autorelease];
+        let _: () = msg_send![menu, setAutoenablesItems: NO];
+        let mut tag = 0isize;
+        for entry in entries {
+            let Some((label, disabled)) = entry else {
+                let separator: id = msg_send![class!(NSMenuItem), separatorItem];
+                let _: () = msg_send![menu, addItem: separator];
+                continue;
+            };
+            let title = NSString::alloc(nil).init_str(label);
+            let key = NSString::alloc(nil).init_str("");
+            let item: id = msg_send![class!(NSMenuItem), alloc];
+            let item: id = msg_send![item, initWithTitle: title action: action keyEquivalent: key];
+            let _: () = msg_send![item, setTarget: target];
+            let _: () = msg_send![item, setTag: tag];
+            let _: () = msg_send![item, setEnabled: if disabled { NO } else { YES }];
+            let _: () = msg_send![menu, addItem: item];
+            let _: () = msg_send![item, release];
+            let _: () = msg_send![title, release];
+            let _: () = msg_send![key, release];
+            tag += 1;
+        }
+        menu
+    }
+}
+
 pub(crate) fn show(
     items: Vec<MenuItem>,
     x: f32,

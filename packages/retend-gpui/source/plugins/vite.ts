@@ -114,15 +114,13 @@ function validateTrayOptions(tray: RetendGpuiTrayOptions): void {
   }
 }
 
-/** The tray configuration for one platform, with `icon` in place of its own. */
-function trayConfig(tray: RetendGpuiTrayOptions, icon: string): GpuiTrayConfig {
-  const { tooltip, template, popover } = tray;
-  return { icon, tooltip, template, popover };
-}
-
-/** Name of a build's copy of the tray icon, beside the bundled entry. */
-function trayIconFile(source: string): string {
-  return `TrayIcon${path.extname(source)}`;
+/** The URL that Vite gives an imported file in development. */
+function assetUrl(root: string, file: string): string {
+  const absolute = path.resolve(root, file);
+  const relative = normalizePath(path.relative(root, absolute));
+  return relative.startsWith('../') || path.isAbsolute(relative)
+    ? path.posix.join('/@fs/', normalizePath(absolute))
+    : `/${relative}`;
 }
 
 function platformIcon(
@@ -226,18 +224,6 @@ function validateOptions(options: RetendGpuiOptions): void {
   if (options.tray) validateTrayOptions(options.tray);
 }
 
-/** The configured tray icon for a build target, if it has a tray. */
-function packagedTrayIcon(
-  options: RetendGpuiOptions,
-  target: string
-): string | undefined {
-  if (!options.tray || target.startsWith('linux-')) return undefined;
-  return platformIcon(
-    options.tray,
-    target.startsWith('win32-') ? 'win32' : 'darwin'
-  );
-}
-
 /** Source of the bundled production entry. */
 function productionEntrySource(
   options: RetendGpuiOptions,
@@ -256,15 +242,21 @@ function productionEntrySource(
     ? platformIcon(options.app, 'win32')
     : undefined;
   const iconFile = windowsIcon ? `AppIcon${path.extname(windowsIcon)}` : null;
-  const trayIcon = packagedTrayIcon(options, target);
-  const tray =
-    options.tray && trayIcon
-      ? trayConfig(options.tray, trayIconFile(trayIcon))
+  // An import packages the icon like any other asset. `?url` covers formats
+  // that Vite does not know as assets, such as `.icns`.
+  const trayIcon =
+    options.tray && !target.startsWith('linux-')
+      ? platformIcon(
+          options.tray,
+          target.startsWith('win32-') ? 'win32' : 'darwin'
+        )
       : undefined;
+  const { tooltip, template, popover } = options.tray ?? {};
   return `import { fileURLToPath } from 'node:url';
 import Application from ${JSON.stringify(modulePath(options.application))};
 import Root from ${JSON.stringify(modulePath(options.entry))};
 import { startProductionApp } from 'retend-gpui/runtime';
+${trayIcon ? `import trayIcon from ${JSON.stringify(`${modulePath(trayIcon)}?url`)};` : ''}
 
 await startProductionApp({
   Application,
@@ -273,7 +265,7 @@ await startProductionApp({
   identifier: ${JSON.stringify(options.app.identifier)},
   iconPath: ${iconFile ? `fileURLToPath(new URL(${JSON.stringify(`./${iconFile}`)}, import.meta.url))` : 'undefined'},
   system: ${JSON.stringify(options.system ?? {})},
-  tray: ${JSON.stringify(tray)},
+  tray: ${trayIcon ? `{ ...${JSON.stringify({ tooltip, template, popover })}, icon: trayIcon }` : 'undefined'},
   options: ${JSON.stringify(windowOptions)},
   nativeAddonPath: fileURLToPath(
     new URL('./native/retend-gpui-native.${platform}.node', import.meta.url)
@@ -527,7 +519,12 @@ export function retendGpui(options: RetendGpuiOptions): RetendGpuiPlugin {
         system: { ...options.system },
         tray:
           options.tray && trayIcon
-            ? trayConfig(options.tray, path.resolve(config.root, trayIcon))
+            ? {
+                tooltip: options.tray.tooltip,
+                template: options.tray.template,
+                popover: options.tray.popover,
+                icon: assetUrl(config.root, trayIcon),
+              }
             : null,
         options: {
           ...options.window,
@@ -588,19 +585,6 @@ export function retendGpui(options: RetendGpuiOptions): RetendGpuiPlugin {
       const destination = path.join(productionOutputDir, 'native', binaryName);
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.copyFileSync(source, destination);
-
-      const trayIcon = packagedTrayIcon(options, productionTarget);
-      let trayIconPath: string | undefined;
-      if (trayIcon) {
-        const trayIconSource = path.resolve(productionRoot, trayIcon);
-        if (!fs.existsSync(trayIconSource)) {
-          throw new Error(
-            `retend-gpui: tray icon not found: ${trayIconSource}`
-          );
-        }
-        trayIconPath = path.join(productionOutputDir, trayIconFile(trayIcon));
-        fs.copyFileSync(trayIconSource, trayIconPath);
-      }
 
       if (productionTarget.startsWith('win32-')) {
         const icon = platformIcon(options.app, 'win32');
@@ -675,7 +659,6 @@ export function retendGpui(options: RetendGpuiOptions): RetendGpuiPlugin {
         publicDir: productionPublicDir ?? undefined,
         nodeBinary,
         icon: iconSetting ? path.resolve(root, iconSetting) : undefined,
-        trayIcon: trayIconPath,
         signing: identity
           ? {
               identity,

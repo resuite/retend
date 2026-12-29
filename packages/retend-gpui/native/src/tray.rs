@@ -5,12 +5,12 @@
 //! application. All of this runs on GPUI's UI thread; what the user does with
 //! an icon reaches JavaScript through the callback registered for its ID.
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+use std::time::Duration;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, OnceLock},
 };
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
-use std::time::Duration;
 
 use napi::{
     bindgen_prelude::Function, threadsafe_function::ThreadsafeFunction, Error, Result, Status,
@@ -174,13 +174,7 @@ pub(crate) use imp::anchor;
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use std::{
-        cell::RefCell,
-        collections::HashMap,
-        ffi::{c_char, CStr},
-        sync::OnceLock,
-        time::Instant,
-    };
+    use std::{cell::RefCell, collections::HashMap, sync::OnceLock, time::Instant};
 
     use cocoa::{
         base::{id, nil, NO, YES},
@@ -258,6 +252,7 @@ mod imp {
     struct Tray {
         item: id,
         target: id,
+        visible: bool,
         icon: Option<Frames<Image>>,
         timer: Option<Timer>,
         started: Instant,
@@ -277,25 +272,31 @@ mod imp {
             unsafe {
                 let template = self.template;
                 let icon = Frames::load(image, |path| Image::load(path, template))?;
-                self.timer = icon.interval().map(|interval| {
-                    let timer: id = msg_send![class!(NSTimer),
-                        timerWithTimeInterval: interval.as_secs_f64()
-                        target: self.target
-                        selector: sel!(trayTimerFired:)
-                        userInfo: nil
-                        repeats: YES];
-                    let _: id = msg_send![timer, retain];
-                    // The common modes keep the icon turning while a menu is open.
-                    let run_loop: id = msg_send![class!(NSRunLoop), mainRunLoop];
-                    let modes = ns_string("kCFRunLoopCommonModes");
-                    let _: () = msg_send![run_loop, addTimer: timer forMode: modes];
-                    Timer(timer)
-                });
-                self.started = Instant::now();
                 self.icon = Some(icon);
+                self.started = Instant::now();
                 self.show_frame();
+                self.sync_timer();
                 Ok(())
             }
+        }
+
+        /// Runs a timer while there is an animation to see.
+        unsafe fn sync_timer(&mut self) {
+            let interval = self.icon.as_ref().and_then(Frames::interval);
+            self.timer = interval.filter(|_| self.visible).map(|interval| unsafe {
+                let timer: id = msg_send![class!(NSTimer),
+                    timerWithTimeInterval: interval.as_secs_f64()
+                    target: self.target
+                    selector: sel!(trayTimerFired:)
+                    userInfo: nil
+                    repeats: YES];
+                let _: id = msg_send![timer, retain];
+                // The common modes keep the icon turning while a menu is open.
+                let run_loop: id = msg_send![class!(NSRunLoop), mainRunLoop];
+                let modes = ns_string("kCFRunLoopCommonModes");
+                let _: () = msg_send![run_loop, addTimer: timer forMode: modes];
+                Timer(timer)
+            });
         }
 
         unsafe fn show_frame(&self) {
@@ -330,9 +331,11 @@ mod imp {
             }
         }
 
-        unsafe fn set_visible(&self, visible: bool) {
+        unsafe fn set_visible(&mut self, visible: bool) {
+            self.visible = visible;
             unsafe {
                 let _: () = msg_send![self.item, setVisible: if visible { YES } else { NO }];
+                self.sync_timer();
             }
         }
     }
@@ -445,14 +448,22 @@ mod imp {
 
     extern "C" fn menu_item_selected(this: &Object, _: Sel, sender: id) {
         let tray_id = unsafe { *this.get_ivar::<TrayId>("trayId") };
-        let item = unsafe {
-            let item: id = msg_send![sender, representedObject];
-            let item: *const c_char = msg_send![item, UTF8String];
-            if item.is_null() {
-                return;
-            }
-            CStr::from_ptr(item).to_string_lossy().into_owned()
-        };
+        let tag: isize = unsafe { msg_send![sender, tag] };
+        // JavaScript cannot have replaced the menu: it does not run while the
+        // menu is open.
+        let item = TRAYS.with(|trays| {
+            let trays = trays.borrow();
+            let actions = trays
+                .get(&tray_id)?
+                .menu
+                .iter()
+                .filter_map(|item| match item {
+                    MenuItem::Action { id, .. } => Some(id.clone()),
+                    MenuItem::Separator => None,
+                });
+            actions.into_iter().nth(usize::try_from(tag).ok()?)
+        });
+        let Some(item) = item else { return };
         emit(tray_id, "menu", Some(item));
     }
 
@@ -460,31 +471,16 @@ mod imp {
     /// opens its own menu on every click, so it only has one while it is open.
     unsafe fn show_menu(item: id, target: &Object, entries: &[MenuItem]) {
         unsafe {
-            let menu: id = msg_send![class!(NSMenu), new];
-            let menu: id = msg_send![menu, autorelease];
-            let _: () = msg_send![menu, setAutoenablesItems: NO];
-            for entry in entries {
-                match entry {
-                    MenuItem::Separator => {
-                        let separator: id = msg_send![class!(NSMenuItem), separatorItem];
-                        let _: () = msg_send![menu, addItem: separator];
-                    }
+            let menu = crate::native_menu::build_ns_menu(
+                entries.iter().map(|entry| match entry {
+                    MenuItem::Separator => None,
                     MenuItem::Action {
-                        id: action,
-                        label,
-                        disabled,
-                    } => {
-                        let entry: id = msg_send![class!(NSMenuItem), alloc];
-                        let entry: id = msg_send![entry, initWithTitle: ns_string(label)
-                            action: sel!(trayMenuItemSelected:) keyEquivalent: ns_string("")];
-                        let _: () = msg_send![entry, setTarget: target as *const Object];
-                        let _: () = msg_send![entry, setRepresentedObject: ns_string(action)];
-                        let _: () = msg_send![entry, setEnabled: if *disabled { NO } else { YES }];
-                        let _: () = msg_send![menu, addItem: entry];
-                        let _: () = msg_send![entry, release];
-                    }
-                }
-            }
+                        label, disabled, ..
+                    } => Some((label.as_str(), *disabled)),
+                }),
+                target,
+                sel!(trayMenuItemSelected:),
+            );
             let _: () = msg_send![item, setMenu: menu];
             let button: id = msg_send![item, button];
             let _: () = msg_send![button, performClick: nil];
@@ -502,6 +498,7 @@ mod imp {
             let mut tray = Tray {
                 item,
                 target,
+                visible: options.visible,
                 icon: None,
                 timer: None,
                 started: Instant::now(),
@@ -685,21 +682,23 @@ mod imp {
             } else {
                 self.notify(NIM_DELETE);
             }
+            self.sync_timer();
         }
 
         /// Shows an icon from its first frame on. The earlier icon stays if a
         /// frame cannot be loaded.
         fn set_icon(&mut self, image: &NativeTrayImage) -> Result<(), String> {
             self.icon = load_icon(image)?;
+            self.started = Instant::now();
             self.update();
-            self.start_animation();
+            self.sync_timer();
             Ok(())
         }
 
-        fn start_animation(&mut self) {
-            self.started = Instant::now();
+        /// Runs a timer while there is an animation to see.
+        fn sync_timer(&self) {
             unsafe {
-                match self.icon.interval() {
+                match self.icon.interval().filter(|_| self.visible) {
                     // Setting a timer again replaces it.
                     Some(interval) => {
                         SetTimer(Some(self.hwnd), TIMER_ID, interval.as_millis() as u32, None);
@@ -897,7 +896,7 @@ mod imp {
         let icon = load_icon(&options.icon)?;
         let hwnd = create_window(tray_id)
             .map_err(|error| format!("could not create the tray window: {error}"))?;
-        let mut tray = Tray {
+        let tray = Tray {
             hwnd,
             icon,
             started: Instant::now(),
@@ -909,7 +908,7 @@ mod imp {
         };
         taskbar_created();
         tray.add();
-        tray.start_animation();
+        tray.sync_timer();
         TRAYS.with(|trays| trays.borrow_mut().insert(tray_id, tray));
         Ok(())
     }

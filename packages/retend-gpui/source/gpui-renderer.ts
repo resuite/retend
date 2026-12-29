@@ -1157,15 +1157,16 @@ export class RetendGpuiRenderer implements Renderer<GpuiRenderingTypes> {
     if (active) this.host.flush();
   }
 
-  #dispatchNativeEvent(payload: NativeEventPayload): void {
+  /** Returns `false` if a listener prevented the event's default action. */
+  #dispatchNativeEvent(payload: NativeEventPayload): boolean {
     const target = this.#nodesById.get(payload.targetId);
     if (
       !target ||
       !this.isActive(target) ||
       !this.host.isNodePresented(target.id)
     )
-      return;
-    target.dispatchEvent(createNativeEvent(payload));
+      return true;
+    return target.dispatchEvent(createNativeEvent(payload));
   }
 
   #bindStyle(node: GpuiElement, value: unknown): void {
