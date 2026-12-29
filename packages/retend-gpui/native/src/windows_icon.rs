@@ -3,7 +3,7 @@
 use std::{cell::RefCell, fs, mem::size_of, path::Path, ptr};
 
 use gpui::Window;
-use image::{imageops, imageops::FilterType, RgbaImage};
+use image::{imageops, imageops::FilterType, DynamicImage, RgbaImage};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
@@ -72,26 +72,36 @@ pub(super) fn apply(window: &Window) {
     });
 }
 
-impl WindowIcons {
-    fn from_path(path: &Path) -> Result<Self, String> {
+/// Loads an `.ico`, `.png` or `.svg` file as one square icon. The caller owns
+/// the handle.
+pub(crate) fn load_sized(path: &Path, size: u32) -> Result<HICON, String> {
+    create_icon(&IconSource::read(path)?.render(size)?)
+}
+
+enum IconSource {
+    Svg(Vec<u8>),
+    Raster(DynamicImage),
+}
+
+impl IconSource {
+    fn read(path: &Path) -> Result<Self, String> {
         let data = fs::read(path).map_err(|error| error.to_string())?;
         let is_svg = path
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"));
-        let raster = if is_svg {
-            None
-        } else {
-            Some(image::load_from_memory(&data).map_err(|error| error.to_string())?)
-        };
-        let render = |size| {
-            if is_svg {
-                render_svg(&data, size)
-            } else {
-                let resized = raster
-                    .as_ref()
-                    .expect("raster image exists")
-                    .resize(size, size, FilterType::Lanczos3)
-                    .to_rgba8();
+        if is_svg {
+            return Ok(Self::Svg(data));
+        }
+        image::load_from_memory(&data)
+            .map(Self::Raster)
+            .map_err(|error| error.to_string())
+    }
+
+    fn render(&self, size: u32) -> Result<RgbaImage, String> {
+        match self {
+            Self::Svg(data) => render_svg(data, size),
+            Self::Raster(raster) => {
+                let resized = raster.resize(size, size, FilterType::Lanczos3).to_rgba8();
                 let mut canvas = RgbaImage::new(size, size);
                 imageops::overlay(
                     &mut canvas,
@@ -101,9 +111,15 @@ impl WindowIcons {
                 );
                 Ok(canvas)
             }
-        };
-        let small = create_icon(&render(16)?)?;
-        let large = match create_icon(&render(256)?) {
+        }
+    }
+}
+
+impl WindowIcons {
+    fn from_path(path: &Path) -> Result<Self, String> {
+        let source = IconSource::read(path)?;
+        let small = create_icon(&source.render(16)?)?;
+        let large = match source.render(256).and_then(|image| create_icon(&image)) {
             Ok(large) => large,
             Err(error) => {
                 // SAFETY: The large icon failed, so no window received small.

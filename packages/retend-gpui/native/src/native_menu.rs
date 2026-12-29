@@ -66,14 +66,8 @@ struct MenuSelection {
     id: String,
 }
 
-pub(crate) fn show(
-    items: Vec<MenuItem>,
-    x: f32,
-    y: f32,
-    window: &mut Window,
-    cx: &mut App,
-    responder: QueryResponder<Option<String>>,
-) {
+/// The menu for `items`, whose chosen action [`selected_id`] reads back.
+pub(crate) fn build(items: Vec<MenuItem>) -> NativeMenu {
     let mut menu = NativeMenu::new();
     for item in items {
         menu = match item {
@@ -85,18 +79,31 @@ pub(crate) fn show(
             MenuItem::Separator => menu.separator(),
         };
     }
+    menu
+}
+
+/// The ID of the item in a menu from [`build`] whose action was chosen.
+pub(crate) fn selected_id(action: Box<dyn Action>) -> Option<String> {
+    action
+        .as_any()
+        .downcast_ref::<MenuSelection>()
+        .map(|selection| selection.id.clone())
+}
+
+pub(crate) fn show(
+    items: Vec<MenuItem>,
+    x: f32,
+    y: f32,
+    window: &mut Window,
+    cx: &mut App,
+    responder: QueryResponder<Option<String>>,
+) {
     #[cfg(target_os = "macos")]
     crate::macos_text_services::disable(window);
 
-    present(menu, point(px(x), px(y)), window, cx, move |result, _| {
-        responder.respond(result.map(|action| {
-            action.and_then(|action| {
-                action
-                    .as_any()
-                    .downcast_ref::<MenuSelection>()
-                    .map(|pick| pick.id.clone())
-            })
-        }));
+    let position = point(px(x), px(y));
+    present(build(items), position, window, cx, move |result, _| {
+        responder.respond(result.map(|action| action.and_then(selected_id)));
     });
 }
 

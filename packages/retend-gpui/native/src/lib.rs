@@ -11,6 +11,7 @@ mod macos_text_services;
 mod motion;
 mod native_menu;
 mod platform;
+mod popover;
 mod protocol;
 mod protocol_generated;
 mod pump;
@@ -19,12 +20,13 @@ mod runtime_state;
 mod selectable_text;
 mod style;
 mod transform;
+mod tray;
 mod tree;
 mod wheel;
 #[cfg(target_os = "windows")]
 mod windows_text_menu;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use napi::bindgen_prelude::{Buffer, Function, Object, ToNapiValue};
@@ -34,6 +36,7 @@ use napi_derive::napi;
 use platform::{TextControlOperation, WindowOperation};
 use protocol::decode_command_batch;
 use runtime_state::{LayoutOperation, QueryResponder};
+use tray::TrayOperation;
 use tree::{NativeTree, WindowId};
 
 #[derive(Debug, serde::Serialize)]
@@ -138,6 +141,9 @@ pub struct NativeWindowOptions {
     pub max_height: Option<f64>,
     pub transparent_titlebar: Option<bool>,
     pub traffic_light_position: Option<NativePoint>,
+    /// Opens hidden, without a frame, above other windows. It is shown beside
+    /// a tray icon and never closes on its own.
+    pub popover: Option<bool>,
 }
 
 #[napi(object)]
@@ -460,6 +466,17 @@ impl NativeRendererBinding {
         })
     }
 
+    /// Shows this popover window beside the icon of the given tray.
+    #[napi]
+    pub fn show_popover(&self, tray_id: u32) {
+        self.dispatch(WindowOperation::ShowPopover(tray_id));
+    }
+
+    #[napi]
+    pub fn hide_popover(&self) {
+        self.dispatch(WindowOperation::HidePopover);
+    }
+
     #[napi]
     pub fn set_window_title(&self, title: String) -> Result<()> {
         if !lock_runtime()?.windows.contains_key(&self.window_id) {
@@ -488,6 +505,75 @@ impl NativeRendererBinding {
     #[napi]
     pub fn debug_tree_json(&self) -> Result<String> {
         with_runtime(|tree| tree.debug_window_json(self.window_id))
+    }
+}
+
+/// One icon in the system tray.
+#[napi]
+pub struct NativeTrayBinding {
+    id: tray::TrayId,
+}
+
+#[napi]
+impl NativeTrayBinding {
+    #[napi(constructor)]
+    pub fn new(
+        options: tray::NativeTrayOptions,
+        on_event: Function<'_, tray::NativeTrayEventPayload, ()>,
+    ) -> Result<Self> {
+        static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        tray::register(id, on_event)?;
+        if let Err(error) = platform::create_tray(id, options) {
+            tray::unregister(id);
+            return Err(Error::from_reason(error));
+        }
+        Ok(Self { id })
+    }
+
+    #[napi(getter)]
+    pub fn tray_id(&self) -> u32 {
+        self.id
+    }
+
+    #[napi]
+    pub fn set_icon(&self, path: String) {
+        platform::dispatch_tray(self.id, TrayOperation::SetIcon(path));
+    }
+
+    #[napi]
+    pub fn set_tooltip(&self, tooltip: String) {
+        platform::dispatch_tray(self.id, TrayOperation::SetTooltip(tooltip));
+    }
+
+    #[napi]
+    pub fn set_title(&self, title: String) {
+        platform::dispatch_tray(self.id, TrayOperation::SetTitle(title));
+    }
+
+    #[napi]
+    pub fn set_visible(&self, visible: bool) {
+        platform::dispatch_tray(self.id, TrayOperation::SetVisible(visible));
+    }
+
+    /// Sets the icon's menu. An empty list removes it.
+    #[napi]
+    pub fn set_menu(&self, items: Vec<NativePopupMenuItem>) -> Result<()> {
+        let menu = if items.is_empty() {
+            Vec::new()
+        } else {
+            native_menu::validate_items(items).map_err(bridge_error)?
+        };
+        platform::dispatch_tray(self.id, TrayOperation::SetMenu(menu));
+        Ok(())
+    }
+
+    /// Removes the icon. It is gone when this returns, so that a process may
+    /// exit right after: Windows keeps the icon of a process that did not.
+    #[napi]
+    pub fn close(&self) {
+        tray::unregister(self.id);
+        platform::destroy_tray(self.id);
     }
 }
 

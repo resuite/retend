@@ -5,11 +5,11 @@ use std::time::Duration;
 
 #[cfg(target_os = "windows")]
 #[path = "windows_icon.rs"]
-mod windows_icon;
+pub(crate) mod windows_icon;
 
 use gpui::{
     div, prelude::*, px, rgb, size, App, Bounds, Context, Render, Subscription, Window,
-    WindowAppearance, WindowBounds, WindowHandle, WindowOptions,
+    WindowAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
 
 #[cfg(test)]
@@ -20,6 +20,7 @@ use crate::{
     runtime_state::{
         LayoutOperation, QueryResponder, RuntimeStateRegistry, TextControlConfig, TextControlEditor,
     },
+    tray::{TrayId, TrayOperation},
     tree::{NativeTree, NodeData, NodeId, TextControlSnapshot, WindowId},
     NativeSelection, NativeWindowOptions,
 };
@@ -28,7 +29,10 @@ struct RetendRootView {
     window_id: WindowId,
     runtime_state: RuntimeStateRegistry,
     last_window_size: Option<(f32, f32)>,
+    /// Content size of a tray popover. `None` for ordinary windows.
+    popover_size: Option<(f32, f32)>,
     _window_observers: Option<(Subscription, Subscription, Subscription)>,
+    _dismiss_observer: Option<Subscription>,
 }
 
 #[cfg(test)]
@@ -205,6 +209,8 @@ pub(crate) enum WindowOperation {
         f32,
         QueryResponder<Option<String>>,
     ),
+    ShowPopover(TrayId),
+    HidePopover,
     Close,
 }
 
@@ -281,6 +287,17 @@ fn execute_window_operation(
             WindowOperation::SetTitle(title) => window.set_window_title(title),
             WindowOperation::ShowMenu(items, x, y, responder) => {
                 crate::native_menu::show(items.clone(), *x, *y, window, cx, responder.clone());
+            }
+            WindowOperation::ShowPopover(tray_id) => {
+                if let Some(size) = view.popover_size {
+                    crate::popover::show(*tray_id, size, Window::window_handle(window), cx);
+                    cx.notify();
+                }
+            }
+            WindowOperation::HidePopover => {
+                if view.popover_size.is_some() {
+                    crate::popover::hide(Window::window_handle(window), cx);
+                }
             }
             WindowOperation::Close => window.remove_window(),
         }
@@ -571,6 +588,30 @@ where
     )
 }
 
+/// Reports Escape pressed in a popover, whatever in it has the focus.
+fn observe_popover_dismissal<Emit>(
+    window_id: WindowId,
+    window: &Window,
+    cx: &mut App,
+    emit: Emit,
+) -> Subscription
+where
+    Emit: Fn(WindowId, crate::events::NativeWindowEventPayload) + 'static,
+{
+    let popover = Window::window_handle(window);
+    cx.intercept_keystrokes(move |event, window, _| {
+        if Window::window_handle(window) == popover
+            && event.keystroke.key == "escape"
+            && !event.keystroke.modifiers.modified()
+        {
+            emit(
+                window_id,
+                crate::events::NativeWindowEventPayload::dismiss(),
+            );
+        }
+    })
+}
+
 fn open_gpui_window(
     window_id: WindowId,
     options: NativeWindowOptions,
@@ -610,6 +651,14 @@ fn open_gpui_window(
             }),
         ..Default::default()
     };
+    let is_popover = options.popover.unwrap_or(false);
+    if is_popover {
+        window_options.kind = WindowKind::PopUp;
+        window_options.titlebar = None;
+        window_options.is_movable = false;
+        window_options.focus = false;
+        window_options.show = false;
+    }
     if let Some(titlebar) = window_options.titlebar.as_mut() {
         titlebar.appears_transparent = options.transparent_titlebar.unwrap_or(false);
         #[cfg(target_os = "macos")]
@@ -626,6 +675,13 @@ fn open_gpui_window(
             #[cfg(target_os = "windows")]
             windows_icon::apply(window);
             window.on_window_should_close(cx, move |_window, _cx| {
+                if is_popover {
+                    crate::events::emit_window(
+                        window_id,
+                        crate::events::NativeWindowEventPayload::dismiss(),
+                    );
+                    return false;
+                }
                 mark_window_closed(window_id);
                 true
             });
@@ -634,7 +690,9 @@ fn open_gpui_window(
                     window_id,
                     runtime_state: RuntimeStateRegistry::default(),
                     last_window_size: None,
+                    popover_size: is_popover.then_some((width, height)),
                     _window_observers: None,
+                    _dismiss_observer: None,
                 };
                 if let Some(payload) = view.window_size_event(constraints, window) {
                     crate::events::emit_window(window_id, payload);
@@ -653,13 +711,34 @@ fn open_gpui_window(
                         crate::events::emit_window(window_id, payload);
                     },
                 ));
+                if is_popover {
+                    view._dismiss_observer = Some(observe_popover_dismissal(
+                        window_id,
+                        window,
+                        cx,
+                        |window_id, payload| {
+                            crate::events::emit_window(window_id, payload);
+                        },
+                    ));
+                }
                 view
             })
         })
         .map_err(|error| error.to_string())?;
+    #[cfg(target_os = "windows")]
+    if is_popover {
+        crate::popover::prepare((width, height), handle.into(), cx);
+    }
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     start_accent_watcher(cx);
     Ok(handle)
+}
+
+/// Keeps GPUI running without windows once there is a tray. JavaScript then
+/// decides when the application ends.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn outlive_windows(cx: &mut App) {
+    cx.set_quit_mode(gpui::QuitMode::Explicit);
 }
 
 fn mark_window_closed(window_id: WindowId) {
@@ -701,38 +780,37 @@ mod imp {
         APP.with(|app| app.borrow().as_ref().map(f))
     }
 
-    fn open_window_now(window_id: WindowId, options: NativeWindowOptions) -> Result<(), String> {
-        if let Some(result) =
-            with_app(|app| app.update(|cx| open_gpui_window(window_id, options.clone(), cx)))
-        {
-            let window = result?;
-            WINDOWS.with(|windows| {
-                windows.borrow_mut().insert(window_id, window);
-            });
-            return Ok(());
+    /// Runs `action` in the GPUI application, which its first call starts. An
+    /// application whose first action fails quits again.
+    fn with_started_app<T: 'static>(
+        action: impl FnOnce(&mut App) -> Result<T, String> + 'static,
+    ) -> Result<T, String> {
+        if APP.with(|app| app.borrow().is_some()) {
+            return with_app(|app| app.update(action))
+                .unwrap_or_else(|| Err("The GPUI application is not running".to_string()));
         }
 
         let platform = Rc::new(gpui_macos::MacPlatform::new_embedded());
-        let open_result = Rc::new(RefCell::new(None));
-        let result_for_app = open_result.clone();
+        let action_result = Rc::new(RefCell::new(None));
+        let result_for_app = action_result.clone();
         let app = Application::with_platform(platform.clone())
             .with_http_client(Arc::new(reqwest_client::ReqwestClient::new()))
             .with_quit_mode(QuitMode::LastWindowClosed);
         let app_handle = app.run_embedded(move |cx| {
             crate::render::init(cx);
-            let result = open_gpui_window(window_id, options, cx);
+            let result = action(cx);
             if result.is_ok() {
                 cx.activate(true);
             }
             *result_for_app.borrow_mut() = Some(result);
         });
 
-        let window = match open_result
+        let value = match action_result
             .borrow_mut()
             .take()
-            .ok_or_else(|| "GPUI did not create the requested native window".to_string())?
+            .ok_or_else(|| "GPUI did not finish starting".to_string())?
         {
-            Ok(window) => window,
+            Ok(value) => value,
             Err(error) => {
                 app_handle.update(|cx| cx.quit());
                 return Err(error);
@@ -741,10 +819,36 @@ mod imp {
 
         PLATFORM.with(|stored| *stored.borrow_mut() = Some(platform));
         APP.with(|stored| *stored.borrow_mut() = Some(app_handle));
+        Ok(value)
+    }
+
+    fn open_window_now(window_id: WindowId, options: NativeWindowOptions) -> Result<(), String> {
+        let window = with_started_app(move |cx| open_gpui_window(window_id, options, cx))?;
         WINDOWS.with(|windows| {
             windows.borrow_mut().insert(window_id, window);
         });
         Ok(())
+    }
+
+    pub(crate) fn create_tray(
+        tray_id: TrayId,
+        options: crate::tray::NativeTrayOptions,
+    ) -> Result<(), String> {
+        with_started_app(move |cx| {
+            apply_pending_application_identity(cx)?;
+            crate::tray::create(tray_id, options)?;
+            outlive_windows(cx);
+            Ok(())
+        })
+    }
+
+    // Tray operations only touch AppKit, on the thread that JavaScript runs on.
+    pub(crate) fn dispatch_tray(tray_id: TrayId, operation: TrayOperation) {
+        crate::tray::apply(tray_id, operation);
+    }
+
+    pub(crate) fn destroy_tray(tray_id: TrayId) {
+        crate::tray::destroy(tray_id);
     }
 
     pub fn open_window(window_id: WindowId, options: NativeWindowOptions) -> Result<(), String> {
@@ -927,8 +1031,11 @@ mod imp {
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod imp {
-    use std::sync::{mpsc::sync_channel, Mutex};
-    use std::thread;
+    use std::sync::{
+        mpsc::{sync_channel, SyncSender},
+        Mutex,
+    };
+    use std::{thread, time::Duration};
 
     use futures::{channel::mpsc, StreamExt as _};
 
@@ -938,10 +1045,20 @@ mod imp {
         Open {
             window_id: WindowId,
             options: NativeWindowOptions,
-            response: std::sync::mpsc::SyncSender<Result<(), String>>,
+            response: SyncSender<Result<(), String>>,
         },
         Window(WindowId, WindowOperation),
         Forget(WindowId),
+        CreateTray {
+            tray_id: TrayId,
+            options: crate::tray::NativeTrayOptions,
+            response: SyncSender<Result<(), String>>,
+        },
+        Tray(TrayId, TrayOperation),
+        DestroyTray {
+            tray_id: TrayId,
+            response: SyncSender<()>,
+        },
     }
 
     static COMMANDS: Mutex<Option<mpsc::UnboundedSender<UiCommand>>> = Mutex::new(None);
@@ -1011,6 +1128,29 @@ mod imp {
                                     UiCommand::Forget(window_id) => {
                                         windows.remove(&window_id);
                                     }
+                                    UiCommand::CreateTray {
+                                        tray_id,
+                                        options,
+                                        response,
+                                    } => {
+                                        // Trays are handled outside `cx.update`:
+                                        // while a call waits for the shell, Windows
+                                        // can deliver messages to GPUI's windows.
+                                        let result = cx
+                                            .update(apply_pending_application_identity)
+                                            .and_then(|()| crate::tray::create(tray_id, options));
+                                        if result.is_ok() {
+                                            cx.update(outlive_windows);
+                                        }
+                                        let _ = response.send(result);
+                                    }
+                                    UiCommand::Tray(tray_id, operation) => {
+                                        crate::tray::apply(tray_id, operation);
+                                    }
+                                    UiCommand::DestroyTray { tray_id, response } => {
+                                        crate::tray::destroy(tray_id);
+                                        let _ = response.send(());
+                                    }
                                 }
                             }
                             let _ = cx.update(|cx| cx.quit());
@@ -1058,6 +1198,35 @@ mod imp {
 
     pub fn remove_registered_window(window_id: WindowId) {
         send(UiCommand::Forget(window_id));
+    }
+
+    pub(crate) fn create_tray(
+        tray_id: TrayId,
+        options: crate::tray::NativeTrayOptions,
+    ) -> Result<(), String> {
+        let (response, receiver) = sync_channel(1);
+        command_sender()?
+            .unbounded_send(UiCommand::CreateTray {
+                tray_id,
+                options,
+                response,
+            })
+            .map_err(|_| "The GPUI UI thread is not running".to_string())?;
+        receiver
+            .recv()
+            .map_err(|_| "The GPUI UI thread stopped while creating the tray".to_string())?
+    }
+
+    pub(crate) fn dispatch_tray(tray_id: TrayId, operation: TrayOperation) {
+        send(UiCommand::Tray(tray_id, operation));
+    }
+
+    /// Waits for the icon to be removed, but not for a UI thread that hangs.
+    pub(crate) fn destroy_tray(tray_id: TrayId) {
+        let (response, receiver) = sync_channel(1);
+        if send(UiCommand::DestroyTray { tray_id, response }) {
+            let _ = receiver.recv_timeout(Duration::from_secs(1));
+        }
     }
 
     /// No-op: Linux identity (desktop entry, window class) lands with its
@@ -1117,6 +1286,16 @@ mod imp {
     pub fn close_window(_window_id: WindowId) {}
     pub fn remove_registered_window(_window_id: WindowId) {}
 
+    pub(crate) fn create_tray(
+        _tray_id: TrayId,
+        _options: crate::tray::NativeTrayOptions,
+    ) -> Result<(), String> {
+        Err("Retend GPUI does not support this operating system".to_string())
+    }
+
+    pub(crate) fn dispatch_tray(_tray_id: TrayId, _operation: TrayOperation) {}
+    pub(crate) fn destroy_tray(_tray_id: TrayId) {}
+
     pub fn set_application_identity(
         _icon_path: Option<&str>,
         _identifier: Option<&str>,
@@ -1129,11 +1308,11 @@ mod imp {
     }
 }
 
-pub(crate) use imp::dispatch;
 use imp::remove_registered_window;
 #[cfg(target_os = "macos")]
 pub use imp::tick;
 pub use imp::{close_window, open_window, set_application_identity};
+pub(crate) use imp::{create_tray, destroy_tray, dispatch, dispatch_tray};
 
 #[cfg(test)]
 thread_local! {
@@ -1790,7 +1969,9 @@ mod tests {
                 window_id,
                 runtime_state,
                 last_window_size: None,
+                popover_size: None,
                 _window_observers: None,
+                _dismiss_observer: None,
             }
         });
         let (sender, receiver) = mpsc::channel();
@@ -1806,6 +1987,55 @@ mod tests {
         assert_eq!(failure.code, "CLOSED_WINDOW");
         assert!(receiver.try_recv().is_err());
         crate::runtime().lock().unwrap().close_window(window_id);
+    }
+
+    #[gpui::test]
+    fn escape_dismisses_only_the_popover_that_has_the_keyboard(cx: &mut TestAppContext) {
+        cx.update(crate::render::init);
+        let (tree, window_id) = input_tree(Some("a"));
+        let runtime_state = RuntimeStateRegistry::default();
+        let popover = cx.add_window({
+            let runtime_state = runtime_state.clone();
+            move |_, _| FocusTreeView {
+                tree,
+                runtime_state,
+                window_id,
+            }
+        });
+        let (tree, other_id) = input_tree(None);
+        let other = cx.add_window(move |_, _| FocusTreeView {
+            tree,
+            runtime_state: RuntimeStateRegistry::default(),
+            window_id: other_id,
+        });
+        let dismissed = Rc::new(RefCell::new(Vec::new()));
+        let _observer = cx
+            .update_window(popover.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                runtime_state.focus_handle(2).unwrap().focus(window, cx);
+                window.draw(cx).clear(cx);
+                let dismissed = dismissed.clone();
+                observe_popover_dismissal(window_id, window, cx, move |id, payload| {
+                    dismissed.borrow_mut().push((id, payload.kind));
+                })
+            })
+            .unwrap();
+        let mut press = |window: gpui::AnyWindowHandle, key: &str| {
+            cx.update_window(window, |_, window, cx| {
+                window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+            })
+            .unwrap();
+            dismissed.take()
+        };
+
+        assert!(press(other.into(), "escape").is_empty());
+        assert!(press(popover.into(), "shift-escape").is_empty());
+        assert!(press(popover.into(), "enter").is_empty());
+        // A focused text control does not swallow it.
+        assert_eq!(
+            press(popover.into(), "escape"),
+            vec![(window_id, "dismiss".to_string())]
+        );
     }
 
     #[test]
