@@ -18,6 +18,12 @@ export default defineConfig({
         width: 1280,
         height: 840,
       },
+      tray: {
+        icon: './source/tray-icon.svg',
+        tooltip: 'Retend GPUI',
+        template: true,
+        popover: { path: '/tray', width: 320, height: 220 },
+      },
     }),
   ],
 });
